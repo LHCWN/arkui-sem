@@ -11,7 +11,8 @@ import type {
   WriteContext,
   WriteFact,
 } from '../facts.js';
-import { type BuilderNames, climb, continues } from './callbacks.js';
+import { type BuilderNames, climb, continues, defers, isHandler } from './callbacks.js';
+import { builderCalls } from './calls.js';
 import { type FoundInput, inputsIn, type Typing, typing } from './inputs.js';
 import { LIFECYCLE } from './lifecycle.js';
 import { builderFact, loopsIn, type Members } from './loops.js';
@@ -156,6 +157,12 @@ export function component(
       const name = memberName(m.name);
       return name === undefined ? [] : [builderFact(name, m, scan, builderNames)];
     }),
+    builderCalls: builderCalls(
+      methods.filter(rendersUi).map((m) => ({ name: m.name, body: m.body, arms: arms.get(m.name) ?? [] })),
+      scan,
+      builderNames,
+      members,
+    ),
     inputs: inputFacts(found, scans, scan, { fields: members.fields, methods: names }),
     ...(initializers.escapes || scans.some((walk) => walk.escapes) ? { thisEscapes: true as const } : {}),
   };
@@ -486,6 +493,7 @@ function recordAccesses(
     via: drawn && !rendersUi(m) ? (m.kind === 'getter' ? `this.${m.name}` : `this.${m.name}()`) : undefined,
     calls: [],
     tested: new Set(),
+    writes: new Map(),
     arms,
     loads,
     initCalls,
@@ -494,6 +502,14 @@ function recordAccesses(
     const field = fields.get(base.name.text);
     if (field) {
       access(base, field, context);
+    }
+  }
+  for (const written of context.writes.values()) {
+    for (const [write, name] of written) {
+      const others = [...new Set(written.values())].filter((other) => other !== name);
+      if (others.length) {
+        write.together = others;
+      }
     }
   }
   for (const { field, call } of context.calls) {
@@ -518,6 +534,8 @@ interface AccessContext {
   /** The method's calls of fields, and the fields it reads without calling or writing them. */
   calls: { field: FieldFact; call: CallbackCall }[];
   tested: Set<FieldFact>;
+  /** The method's writes with the field each writes, by the handler that runs them, or by the method. */
+  writes: Map<ts.Node, Map<WriteFact, string>>;
   /** The `if` arms of build() the method runs in (methodArms); undefined when not known. */
   arms: Branch[] | undefined;
   /** Writes outside callbacks or in promise continuations only (`.then`): run once if their method is. */
@@ -612,6 +630,9 @@ function access(base: ts.PropertyAccessExpression, field: FieldFact, ctx: Access
     disabledRules: ctx.scan.disabledAt(line),
   };
   field.writes.push(write);
+  const unit = where.functions.findLast((fn) => isHandler(fn, ctx.builders) && !defers(fn)) ?? ctx.method.body;
+  const written = ctx.writes.get(unit) ?? new Map<WriteFact, string>();
+  ctx.writes.set(unit, written.set(write, field.name));
   if (where.functions.every(continues)) {
     ctx.loads.add(write);
   }

@@ -1,5 +1,7 @@
 // R1, state desync: a rendered member written where no state decorator sees the write.
 import type {
+  ArgumentRead,
+  BuilderCall,
   ClassResolver,
   ComponentFact,
   Declaration,
@@ -15,6 +17,7 @@ import type {
 } from '../facts.js';
 import {
   afterFirstLoad,
+  argumentReads,
   className,
   declarationOf,
   elementType,
@@ -43,6 +46,7 @@ import {
   typeFact,
 } from '../queries.js';
 import {
+  type BuilderValueArgCandidate,
   type Candidate,
   type FieldWrite,
   fingerprint,
@@ -405,7 +409,7 @@ export function r1Candidates(c: ComponentFact, facts: FileFacts, resolver?: Clas
     const kept = out.filter(
       (candidate) => !(candidate.kind === 'undecorated-mutated-rendered' && sourceOnly(candidate.field)),
     );
-    return [...kept, ...lazy];
+    return [...kept, ...lazy, ...builderArgCandidates(c, facts, resolver)];
   }
   return out;
 }
@@ -553,6 +557,93 @@ function lazySourceCandidates(component: ComponentFact, facts: FileFacts): LazyS
     });
   }
   return out;
+}
+
+/** Only a sole object literal, or a UIUtils.makeBinding, refreshes a builder when state changes; any other argument
+ *  goes by value (OpenHarmony @Builder docs, 参数传递规则). */
+function builderArgCandidates(
+  component: ComponentFact,
+  facts: FileFacts,
+  resolver?: ClassResolver,
+): BuilderValueArgCandidate[] {
+  const byBuilder = new Map<string, { calls: BuilderCall[]; changes: FieldWrite[] }>();
+  for (const call of component.builderCalls) {
+    const changes = call.disabledRules.includes('R1') ? [] : staleArguments(component, call, facts, resolver);
+    if (changes.length === 0) {
+      continue;
+    }
+    const key = `${call.method ? 'this.' : ''}${call.builder}`;
+    const found = byBuilder.get(key) ?? { calls: [], changes: [] };
+    found.calls.push(call);
+    for (const change of changes) {
+      if (!found.changes.some(({ write }) => write === change.write)) {
+        found.changes.push(change);
+      }
+    }
+    byBuilder.set(key, found);
+  }
+  return [...byBuilder].map(([key, { calls, changes }]) => {
+    const [{ builder, method, line }] = calls;
+    return {
+      rule: 'R1',
+      kind: 'builder-value-arg',
+      file: facts.file,
+      component,
+      field: changes[0].field,
+      line,
+      builder,
+      method,
+      calls,
+      changes,
+      fingerprint: fingerprint(facts.file, component.name, `R1-builder-arg@${key}`),
+    };
+  });
+}
+
+/** The writes after the first load of state the call passes by value to a parameter the builder draws. */
+function staleArguments(
+  component: ComponentFact,
+  call: BuilderCall,
+  facts: FileFacts,
+  resolver?: ClassResolver,
+): FieldWrite[] {
+  return call.arguments.flatMap(({ reads }, i) => {
+    const changed = reads.flatMap((read) => {
+      const field = observedField(component, read.field);
+      if (!field || call.testedFields.includes(read.field)) {
+        return [];
+      }
+      return field.writes
+        .filter((write) => changesArgument(write, read) && landsWhileDrawn(write, call))
+        .map((write) => ({ field, write }));
+    });
+    return changed.length && argumentReads(call, i, component, facts, resolver).length ? changed : [];
+  });
+}
+
+/** The write, one V1 observes, gives the argument another value: not one to another property, nor one inside an object
+ *  passed whole, which the builder holds too and may see change. */
+function changesArgument(write: WriteFact, read: ArgumentRead): boolean {
+  const written = write.path ?? [];
+  const path = read.path ?? [];
+  const elsewhere = written.some((segment, i) => {
+    const other = path[i];
+    return other !== undefined && !isIndex(segment) && !isIndex(other) && segment.prop !== other.prop;
+  });
+  return written.length <= 1 && !elsewhere && !(read.whole && written.length > path.length);
+}
+
+/** The write lands after the first load while the call stays drawn: not as the component goes away, not in the other arm of an `if` that holds the
+ *  call, nor along with a field such an `if` tests (a loading flag), which may draw the call anew. */
+function landsWhileDrawn(write: WriteFact, call: BuilderCall): boolean {
+  return (
+    write.context !== 'render' &&
+    write.method !== 'aboutToDisappear' &&
+    afterFirstLoad(write) &&
+    !write.disabledRules.includes('R1') &&
+    !exclusiveArms(write.branches ?? [], call.branches) &&
+    !(write.together ?? []).some((name) => call.testedFields.includes(name))
+  );
 }
 
 /** After the first render, R1 not disabled, and not only in the other arm of an `if` that holds the loop (switching

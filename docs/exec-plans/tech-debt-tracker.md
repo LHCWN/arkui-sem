@@ -18,6 +18,13 @@
   A first load after an await counts only for a loop outside any `if`: under one, the arm may open only after the load
   (a loading flag), so a loop drawn before the load ends goes quiet too.
   The evidence doesn't say when the source class's `registerDataChangeListener` keeps no listener.
+- `builder-value-arg` (R1) is V1 only and reports the clear shape: a call drawn straight from build(). Left silent,
+  because the behaviour isn't checked on a device: a call in a loop, in an `if` that reads the same state, or a change
+  inside an object passed whole. Also silent: calls in a closure or an attribute (`.bindSheet(show, this.Panel(this.n))`)
+  and in a builder used there or never called; every write of the first load, also one after an await that lands after
+  the first draw; state changed only outside the component (`@Prop`, `@StorageLink`); a write whose own method or handler
+  also writes a field the enclosing `if` tests. When a handler opens that `if` and a method it calls writes the state,
+  or the other way round, the call is reported though it may be drawn only after the write.
 - `foreach-index-key` (R1) is V1 only and sees writes in the component: a source a parent changes (`@Prop`, `@Link`)
   is not followed. A helper `aboutToAppear` calls from a promise continuation (`.then(() => this.load())`) doesn't
   count as the first load, so its writes fire. The if-arm exclusion follows @Builders and methods back to build()

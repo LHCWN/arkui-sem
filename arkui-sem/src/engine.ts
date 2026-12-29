@@ -331,6 +331,20 @@ function describeLazySource(candidate: CandidateOf<'lazyforeach-source-rebuilt'>
   };
 }
 
+function describeBuilderArg(candidate: CandidateOf<'builder-value-arg'>): Description {
+  const { builder, method, calls, changes, field } = candidate;
+  const call = `${method ? 'this.' : ''}${builder}(…)`;
+  const names = unique(changes.map((change) => `this.${change.field.name}`));
+  const lines = unique(calls.map(({ line }) => line));
+  const inside =
+    calls[0].onlyUse && names.length === 1 ? `read ${names[0]} inside ${builder}() instead of passing it; or ` : '';
+  return {
+    subject: `${candidate.component.name}.${field.name}`,
+    evidence: `${call} (${lineList(lines)}) gets ${names.join(', ')} by value, and later writes (${unique(changes.map((change) => writeAt(change.field.name, change.write))).join('; ')}) don't reach it: a @Builder refreshes only when its one argument is an object literal, so it keeps showing the first value`,
+    fix: `${inside}give ${builder} one parameter of an object type, read its properties in the body, and pass one object literal with every value ({ value: ${names[0]}, … }); or, from API 20, pass UIUtils.makeBinding(() => ${names[0]}) to a Binding<T> parameter and draw its .value.`,
+  };
+}
+
 function unique<T>(items: T[]): T[] {
   return [...new Set(items)];
 }
@@ -507,6 +521,13 @@ const KINDS: { [K in CandidateKind]: KindSpec<CandidateOf<K>> } = {
     ask: 'If the list should follow its data',
     disableWhere: "above the LazyForEach call, or above the source field's decorators for every R1 kind",
     related: (c) => writeLines(c.file, [...c.reassigns, ...c.changes.map((change) => change.write)]),
+  },
+  'builder-value-arg': {
+    path: { facts: 'finding' },
+    describe: describeBuilderArg,
+    ask: 'If the builder should follow the state',
+    disableWhere: "above the call, or above the field's decorators for every R1 kind",
+    related: (c) => writeLines(c.file, unique(c.changes.map((change) => change.write))),
   },
   // The label assumes the @Link → @Prop mismatch (shared intent); callers map the other intent × decorator pairs.
   'ownership-intent': {

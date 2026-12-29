@@ -10,6 +10,7 @@ import type {
   ObjectLiteralFact,
   PathSegment,
   RebuiltElement,
+  StorageKey,
   TypeRef,
   WriteFact,
 } from '../facts.js';
@@ -34,13 +35,16 @@ import {
   nestedDepth,
   nonNull,
   own,
+  type RowRead,
   renderingReads,
   rowHoldsState,
   rowReads,
   sameDeclaration,
+  sameStorageKey,
   scopedElementType,
   segmentText,
   typeFact,
+  writeText,
 } from '../queries.js';
 import {
   type Candidate,
@@ -49,6 +53,7 @@ import {
   type IndexShift,
   type KeyStaleRebuild,
   type LazySourceRebuiltCandidate,
+  type OutsideWrite,
   type V2Gap,
 } from './candidate.js';
 
@@ -421,13 +426,8 @@ function indexKeyCandidates(
   resolver?: ClassResolver,
 ): Candidate[] {
   const out: Candidate[] = [];
-  const seen = new Map<string, number>();
-  for (const loop of component.loops) {
-    if (loop.kind !== 'ForEach' || loop.key.kind !== 'index') {
-      continue;
-    }
-    const source = sourceTag(loop, seen);
-    if (loop.disabledRules.includes('R1') || stale.has(loop)) {
+  for (const { loop, tag } of indexKeyedLoops(component)) {
+    if (stale.has(loop)) {
       continue;
     }
     const shifts = loop.source.fields.flatMap((name) => shiftsOf(component, loop, name));
@@ -454,14 +454,105 @@ function indexKeyCandidates(
           !component.builders.some((builder) => builder.name === write.method),
       ),
       reads,
-      fingerprint: fingerprint(
-        facts.file,
-        `${component.name}.${loop.source.root ?? loop.source.returnsFrom ?? loop.source.fields[0]}`,
-        `R1-foreach-index@${source}`,
-      ),
+      fingerprint: indexKeyFingerprint(component, facts, loop, tag),
     });
   }
   return out;
+}
+
+/** The component's ForEach loops keyed by position, R1 not disabled, each with its sourceTag. */
+function indexKeyedLoops(component: ComponentFact): { loop: LoopFact; tag: string }[] {
+  const seen = new Map<string, number>();
+  return component.loops
+    .filter((loop) => loop.kind === 'ForEach' && loop.key.kind === 'index')
+    .map((loop) => ({ loop, tag: sourceTag(loop, seen) }))
+    .filter(({ loop }) => !loop.disabledRules.includes('R1'));
+}
+
+function indexKeyFingerprint(component: ComponentFact, facts: FileFacts, loop: LoopFact, tag: string): string {
+  const { root, returnsFrom, fields } = loop.source;
+  return fingerprint(facts.file, `${component.name}.${root ?? returnsFrom ?? fields[0]}`, `R1-foreach-index@${tag}`);
+}
+
+/** A loop keyed by position over an AppStorage value; whether other code changes the value is for the project to tell. */
+export interface StorageLoop {
+  component: ComponentFact;
+  facts: FileFacts;
+  loop: LoopFact;
+  tag: string;
+  reads: RowRead[];
+  /** The @StorageLink and @StorageProp fields the source reads. */
+  bound: { field: FieldFact; key: StorageKey }[];
+}
+
+/** The V1 loops to ask the project about; loops in `reported` already have a candidate. */
+export function storageLoops(facts: FileFacts, reported: Set<LoopFact>, resolver?: ClassResolver): StorageLoop[] {
+  return facts.components
+    .filter((component) => component.version === 'V1')
+    .flatMap((component) =>
+      indexKeyedLoops(component).flatMap(({ loop, tag }) => {
+        const bound = loop.source.fields.flatMap((name) => {
+          const field = loop.source.windowEnds?.includes(name) ? undefined : observedField(component, name);
+          return field?.storageKey ? [{ field, key: field.storageKey }] : [];
+        });
+        const reads = bound.length > 0 && !reported.has(loop) ? rowReads(loop, component, facts, resolver) : [];
+        return reads.length > 0 ? [{ component, facts, loop, tag, reads, bound }] : [];
+      }),
+    );
+}
+
+/** The candidate for a storage loop whose keys the files change; `files` holds those that mention each bound key. */
+export function storageLoopCandidate(storage: StorageLoop, files: FileFacts[][]): Candidate | undefined {
+  const { component, facts, loop, tag, reads, bound } = storage;
+  const writes = bound.flatMap(({ field, key }, i) => outsideWrites(storage, field, key, files[i]));
+  if (writes.length === 0) {
+    return undefined;
+  }
+  return {
+    rule: 'R1',
+    kind: 'foreach-index-key',
+    file: facts.file,
+    component,
+    field: writes[0].field,
+    line: loop.line,
+    loop,
+    shifts: [],
+    methodMovesOnly: false,
+    outside: {
+      writes,
+      // An outside write of the array the loop shows as it is may be an append, which leaves the old rows right.
+      rebuildsRows: loop.source.shape === 'call' && writes.some(({ field }) => !isShownArray(loop, field.name)),
+    },
+    reads,
+    fingerprint: indexKeyFingerprint(component, facts, loop, tag),
+  };
+}
+
+function outsideWrites(storage: StorageLoop, field: FieldFact, key: StorageKey, files: FileFacts[]): OutsideWrite[] {
+  return files.flatMap((facts) => [
+    ...facts.storageWrites
+      .filter((write) => sameStorageKey(write.key, key))
+      .map((write) => ({ field, file: facts.file, line: write.line, text: `${write.call}(…)` })),
+    ...facts.components
+      .filter((component) => component !== storage.component)
+      .flatMap((component) => component.fields)
+      .filter(
+        (link) => link.decorators.includes('@StorageLink') && link.storageKey && sameStorageKey(link.storageKey, key),
+      )
+      .flatMap((link) =>
+        link.writes
+          .filter(
+            (write) =>
+              write.context !== 'render' && afterFirstLoad(write) && changesPositions(storage.loop, field.name, write),
+          )
+          .map((write) => ({ field, file: facts.file, line: write.line, text: writeText(link.name, write) })),
+      ),
+  ]);
+}
+
+/** The field holds the array whose own elements the source shows. */
+function isShownArray(loop: LoopFact, name: string): boolean {
+  return name === (loop.source.root ?? loop.source.returnsFrom);
 }
 
 /** The writes of a state field the loop's source reads that change which item sits at a position after the first
@@ -474,28 +565,30 @@ function shiftsOf(component: ComponentFact, loop: LoopFact, name: string): Index
   if (!field || loop.source.windowEnds?.includes(name)) {
     return [];
   }
-  const how = name === (loop.source.root ?? loop.source.returnsFrom) ? 'move' : 'select';
-  // An array write that keeps positions: an append, a clear, a cut from the end. Under a source that reorders the
-  // array (`.reverse()`, `.slice(-n)`) one that adds or removes items moves those shown at a position all the same; a
-  // copy or a clear does not.
-  const keepsArray = (write: WriteFact) =>
-    !moves(write) && (write.path?.length ?? 0) <= 1 && (write.path === undefined || isIndex(write.path[0]));
-  const slides = (write: WriteFact) => keepsArray(write) && loop.source.reorders === true && !write.keepsItems;
-  const changes = (write: WriteFact) => {
-    if (how === 'select') {
-      return (write.path?.length ?? 0) <= 1 && !(loop.source.shape === 'call' && keepsArray(write) && !slides(write));
-    }
-    return moves(write) || slides(write);
-  };
+  const how = isShownArray(loop, name) ? 'move' : 'select';
   const writes = field.writes.filter(
     (write) =>
       write.context !== 'render' &&
       afterFirstLoad(write) &&
       !write.disabledRules.includes('R1') &&
       !exclusiveArms(write.branches ?? [], loop.branches) &&
-      changes(write),
+      changesPositions(loop, name, write),
   );
   return writes.map((write) => ({ field, write, how }));
+}
+
+/** The write of the field the loop's source reads puts other items at the rows' positions. */
+function changesPositions(loop: LoopFact, name: string, write: WriteFact): boolean {
+  // An array write that keeps positions: an append, a clear, a cut from the end. Under a source that reorders the
+  // array (`.reverse()`, `.slice(-n)`) one that adds or removes items moves those shown at a position all the same; a
+  // copy or a clear does not.
+  const keepsArray =
+    !moves(write) && (write.path?.length ?? 0) <= 1 && (write.path === undefined || isIndex(write.path[0]));
+  const slides = keepsArray && loop.source.reorders === true && !write.keepsItems;
+  if (isShownArray(loop, name)) {
+    return moves(write) || slides;
+  }
+  return (write.path?.length ?? 0) <= 1 && !(loop.source.shape === 'call' && keepsArray && !slides);
 }
 
 /** The loop's source as written, for a fingerprint, plus a counter when an earlier loop in `seen` shares it. */

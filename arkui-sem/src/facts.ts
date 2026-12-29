@@ -116,7 +116,23 @@ export interface FieldFact {
   /** timer: the initializer or an assigned value is a timer id (`setTimeout(…)`, `setInterval(…)`); clock: one reads a
    *  clock (`Date.now()`, `performance.now()`, `new Date()`) or starts a timer inside a larger expression. */
   timeValue?: 'timer' | 'clock';
+  /** The AppStorage key a @StorageLink or @StorageProp binds. */
+  storageKey?: StorageKey;
   disabledRules: string[];
+}
+
+/** An AppStorage key: a string (`'cart'`), or the constant that names it as written (`Keys.CART`). */
+export interface StorageKey {
+  text: string;
+  literal: boolean;
+}
+
+/** A call that may change an AppStorage key after the first render. */
+export interface StorageWriteFact {
+  key: StorageKey;
+  line: number;
+  /** `AppStorage.setOrCreate`. */
+  call: string;
 }
 
 export interface FieldRead {
@@ -384,6 +400,7 @@ export interface FileFacts {
   componentUses: ComponentUse[];
   /** File-level @Builder functions. */
   builders: BuilderFact[];
+  storageWrites: StorageWriteFact[];
   /** The parser reported syntax errors; some valid ArkTS does too (`.attr()` after the closure of `Child() { … }`). */
   parseErrors: boolean;
   lines: string[];
@@ -458,7 +475,7 @@ export interface ClassResolver {
   declaration(name: string, from: FileFacts): Declaration | undefined;
 }
 
-export interface CallSiteOptions {
+export interface SearchOptions {
   /** Stops parsing when it runs out; the files left count as unscanned. */
   budgetMs?: number;
   /** The directory the agent works in: ties a module outside the project root to its project. */
@@ -468,9 +485,9 @@ export interface CallSiteOptions {
 /** Where a struct is instantiated. Undefined when its file belongs to no project, so nothing was looked at. */
 export interface CallSiteIndex {
   /** From one pass over the whole project, shared by the calls of a check. */
-  callSites(decl: Declaration, options?: CallSiteOptions): CallSites | undefined;
+  callSites(decl: Declaration, options?: SearchOptions): CallSites | undefined;
   /** For one struct, from a text search: the work follows how many files mention it. */
-  searchCallSites(decl: Declaration, options?: CallSiteOptions): Promise<CallSites | undefined>;
+  searchCallSites(decl: Declaration, options?: SearchOptions): Promise<CallSites | undefined>;
 }
 
 /** A project's files: the facts of each, by normalized path (`resolve`), and where the names they use are declared. */
@@ -479,6 +496,9 @@ export interface Project extends ClassResolver, CallSiteIndex {
   refresh(): void;
   /** Throws when the file can't be read or parsed. */
   facts(file: string): FileFacts;
+  /** The file and the project's files that mention the key, from a text search, in path order. Files left when the
+   *  budget ran out are missing. */
+  searchStorageKey(key: StorageKey, from: FileFacts, options?: SearchOptions): Promise<FileFacts[]>;
 }
 
 export interface FactExtractor {

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { checkFiles, formatForAgent, toFinding } from '../src/engine.js';
+import type { JudgeEvent } from '../src/usage.js';
 import { extract, put, tempDir } from './helpers.js';
 
 const bug = {
@@ -192,7 +193,7 @@ test('a missing file is reported once as an error', async () => {
 
 test('onJudge reports a call to the judge, then the cached answer', async () => {
   const cachePath = join(tempDir(), 'judgments.json');
-  const calls: any[] = [];
+  const calls: JudgeEvent[] = [];
   await checkFiles([file], { backend: bug, cachePath, onJudge: (e) => calls.push(e) });
   await checkFiles([file], { backend: bug, cachePath, onJudge: (e) => calls.push(e) });
   assert.equal(calls.length, 2);
@@ -204,7 +205,7 @@ test('onJudge reports a call to the judge, then the cached answer', async () => 
 });
 
 test('onJudge reports a judge call that failed', async () => {
-  const calls: any[] = [];
+  const calls: JudgeEvent[] = [];
   const down = { name: 'down', systemOne: () => Promise.reject(new Error('no connection')) };
   await checkFiles([file], { backend: down, onJudge: (e) => calls.push(e) });
   assert.equal(calls.length, 1);

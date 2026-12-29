@@ -150,18 +150,27 @@ export const ArkuiSemPlugin: Plugin = async ({ client, directory }, options) => 
         }
         s.followups++;
         s.lastGateKey = key;
-        await client.session.promptAsync({
-          path: { id },
-          body: {
-            parts: [
-              {
-                type: 'text',
-                text: `${formatForAgent(confident, directory)}\n\nBefore finishing: fix these, or if one is intentional, add the disable comment with a reason.`,
-              },
-            ],
-          },
-        });
-        usage.write('gate', { session: id, findings: confident.length, followup: true });
+        const gate = { session: id, findings: confident.length };
+        try {
+          // Without throwOnError the client resolves when the server rejects the prompt.
+          await client.session.promptAsync({
+            path: { id },
+            body: {
+              parts: [
+                {
+                  type: 'text',
+                  text: `${formatForAgent(confident, directory)}\n\nBefore finishing: fix these, or if one is intentional, add the disable comment with a reason.`,
+                },
+              ],
+            },
+            throwOnError: true,
+          });
+          usage.write('gate', { ...gate, followup: true });
+        } catch (e) {
+          const failed = e instanceof Error ? e.message : JSON.stringify(e);
+          usage.write('gate', { ...gate, followup: false, failed });
+          throw new Error(failed);
+        }
       } catch (e) {
         await log('error', `end-of-turn gate failed: ${(e as Error).message}`);
       }

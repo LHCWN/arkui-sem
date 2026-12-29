@@ -10,6 +10,7 @@ import { ROOT, tempDir } from './helpers.js';
 
 const data = tempDir();
 process.env.ARKUI_SEM_DATA_DIR = data;
+delete process.env.ARKUI_SEM_USAGE_LOG; // the default path, in the data directory
 process.env.ARKUI_SEM_BACKEND = 'heuristic';
 process.env.ARKUI_SEM_CONFIG = join(data, 'no-user-config.json'); // ignore any real user config
 
@@ -136,6 +137,26 @@ test('a check that cannot start is logged as failed', async () => {
   const [, check] = usageLines(path);
   assert.equal(check.trigger, 'edit');
   assert.match(check.failed, /Unknown backend "nope"/);
+});
+
+test('a follow-up the server rejects is logged as failed, not sent', async () => {
+  const path = join(data, 'rejected.jsonl');
+  process.env.ARKUI_SEM_USAGE_LOG = path;
+  const sent: any[] = [];
+  // Like the SDK client with throwOnError: it throws the response body, which is no Error.
+  const promptAsync = (opts: unknown) => {
+    sent.push(opts);
+    return Promise.reject({ name: 'BadRequest' });
+  };
+  const rejecting: any = await ArkuiSemPlugin({ ...input, client: { ...client, session: { promptAsync } } });
+  const args = { filePath: 'test/fixtures/Feed.ets' };
+  await rejecting['tool.execute.after']({ tool: 'edit', sessionID: 's3', callID: 'c', args }, { output: 'ok' });
+  await rejecting.event({ event: { type: 'session.idle', properties: { sessionID: 's3' } } });
+  assert.equal(sent[0].throwOnError, true);
+  const gate = usageLines(path).filter((l) => l.event === 'gate');
+  assert.equal(gate.length, 1);
+  assert.equal(gate[0].followup, false);
+  assert.match(gate[0].failed, /BadRequest/);
 });
 
 test('ARKUI_SEM_USAGE_LOG=off writes no log', async () => {

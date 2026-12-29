@@ -584,6 +584,8 @@ function builderArgCandidates(
   }
   return [...byBuilder].map(([key, { calls, changes }]) => {
     const [{ builder, method, line }] = calls;
+    // The fields are part of it: a value added to a builder that already has a stale one is a new report.
+    const fields = [...new Set(changes.map(({ field }) => field.name))].sort();
     return {
       rule: 'R1',
       kind: 'builder-value-arg',
@@ -595,7 +597,7 @@ function builderArgCandidates(
       method,
       calls,
       changes,
-      fingerprint: fingerprint(facts.file, component.name, `R1-builder-arg@${key}`),
+      fingerprint: fingerprint(facts.file, component.name, `R1-builder-arg@${key}(${fields.join()})`),
     };
   });
 }

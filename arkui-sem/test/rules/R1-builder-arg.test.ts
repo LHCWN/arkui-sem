@@ -42,7 +42,7 @@ describe('builder-value-arg fires', () => {
     assert.equal(c.line, src.split('\n').findIndex((l) => l.includes('this.Badge(')) + 1);
     assert.equal(c.field.name, 'count');
     assert.equal(c.calls[0].onlyUse, true);
-    assert.equal(c.fingerprint, 'T.ets#CartPage#R1-builder-arg@this.Badge');
+    assert.equal(c.fingerprint, 'T.ets#CartPage#R1-builder-arg@this.Badge(count)');
   });
 
   test('one report per builder, with every stale call', () => {
@@ -56,6 +56,16 @@ describe('builder-value-arg fires', () => {
     assert.equal(c.calls.length, 2);
     assert.equal(c.changes.length, 1);
     assert.equal(c.calls[0].onlyUse, false);
+  });
+
+  test('another field passed to a builder that already has a stale one: a new report, which names both', () => {
+    const old = `${add}\n      this.Badge('Items', this.count.toString())`;
+    const more = `      Button('open').onClick(() => { this.open = true })\n      this.Badge('Open', \`\${this.open}\`)`;
+    const ids = (body: string) => stale(page(body)).map((c) => c.fingerprint);
+    const both = ['T.ets#CartPage#R1-builder-arg@this.Badge(count,open)'];
+    assert.deepEqual(ids(old), ['T.ets#CartPage#R1-builder-arg@this.Badge(count)']);
+    assert.deepEqual(ids(`${old}\n${more}`), both);
+    assert.deepEqual(ids(`${more}\n${old}`), both);
   });
 
   test('a value read through a method or a getter', () => {

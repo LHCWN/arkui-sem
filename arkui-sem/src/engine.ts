@@ -332,14 +332,15 @@ function describeLazySource(candidate: CandidateOf<'lazyforeach-source-rebuilt'>
 }
 
 function describeBuilderArg(candidate: CandidateOf<'builder-value-arg'>): Description {
-  const { builder, method, calls, changes, field } = candidate;
+  const { builder, method, calls, changes } = candidate;
   const call = `${method ? 'this.' : ''}${builder}(…)`;
-  const names = unique(changes.map((change) => `this.${change.field.name}`));
+  const fields = unique(changes.map((change) => change.field.name));
+  const names = fields.map((name) => `this.${name}`);
   const lines = unique(calls.map(({ line }) => line));
   const inside =
     calls[0].onlyUse && names.length === 1 ? `read ${names[0]} inside ${builder}() instead of passing it; or ` : '';
   return {
-    subject: `${candidate.component.name}.${field.name}`,
+    subject: `${candidate.component.name}.${fields.join(', ')}`,
     evidence: `${call} (${lineList(lines)}) gets ${names.join(', ')} by value, and later writes (${unique(changes.map((change) => writeAt(change.field.name, change.write))).join('; ')}) don't reach it: a @Builder refreshes only when its one argument is an object literal, so it keeps showing the first value`,
     fix: `${inside}give ${builder} one parameter of an object type, read its properties in the body, and pass one object literal with every value ({ value: ${names[0]}, … }); or, from API 20, pass UIUtils.makeBinding(() => ${names[0]}) to a Binding<T> parameter and draw its .value.`,
   };

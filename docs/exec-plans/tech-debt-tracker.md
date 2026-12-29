@@ -24,7 +24,8 @@
   and in a builder used there or never called; every write of the first load, also one after an await that lands after
   the first draw; state changed only outside the component (`@Prop`, `@StorageLink`); a write whose own method or handler
   also writes a field the enclosing `if` tests. When a handler opens that `if` and a method it calls writes the state,
-  or the other way round, the call is reported though it may be drawn only after the write.
+  or the other way round, the call is reported though it may be drawn only after the write. A value read through a getter or
+  method has no property path, so a write to another property of the same object is reported too.
 - `foreach-index-key` (R1) is V1 only and sees writes in the component: a source a parent changes (`@Prop`, `@Link`)
   is not followed. A helper `aboutToAppear` calls from a promise continuation (`.then(() => this.load())`) doesn't
   count as the first load, so its writes fire. The if-arm exclusion follows @Builders and methods back to build()

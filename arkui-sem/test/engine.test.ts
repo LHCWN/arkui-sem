@@ -190,6 +190,28 @@ test('a missing file is reported once as an error', async () => {
   assert.match(errors[0], /Missing\.ets: ENOENT/);
 });
 
+test('onJudge reports a call to the judge, then the cached answer', async () => {
+  const cachePath = join(tempDir(), 'judgments.json');
+  const calls: any[] = [];
+  await checkFiles([file], { backend: bug, cachePath, onJudge: (e) => calls.push(e) });
+  await checkFiles([file], { backend: bug, cachePath, onJudge: (e) => calls.push(e) });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].cached, false);
+  assert.equal(typeof calls[0].latencyMs, 'number');
+  assert.equal(calls[1].cached, true);
+  assert.equal(calls[1].p, 1);
+  assert.equal(calls[0].fingerprint, calls[1].fingerprint);
+});
+
+test('onJudge reports a judge call that failed', async () => {
+  const calls: any[] = [];
+  const down = { name: 'down', systemOne: () => Promise.reject(new Error('no connection')) };
+  await checkFiles([file], { backend: down, onJudge: (e) => calls.push(e) });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].error, 'no connection');
+  assert.equal(calls[0].p, null);
+});
+
 /** An R2 ownership-intent question about the first field of a component with the given decorator and field. */
 function ownershipQuestion(decorator: '@Component' | '@ComponentV2', field: string) {
   const facts = extract(`${decorator}\nstruct C {\n  ${field}\n  build() {\n    Text(this.v)\n  }\n}`, 'C.ets');

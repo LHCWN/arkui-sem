@@ -75,6 +75,7 @@ arkui-sem/                               the linter (opencode plugin, package ar
   src/engine.ts        candidates → slices → judge → finding/question bands (thresholds 0.8 / 0.5); agent formatting;
                        KINDS: one entry per candidate kind (judge or facts-only, evidence and fix, disable-comment hint)
   src/config.ts        defaults < ~/.config/arkui-sem/config.json < .opencode/arkui-sem.json < env < plugin options
+  src/usage.ts         the plugin's usage log (usage.jsonl): load, edits, checks, judge calls, gate
   src/cli.ts           arkui-sem check | config  (default backend: clef)
   test/                node:test, run from src/ via tsx (npm test, offline): rules/R<n>*.test.ts, one file
                        per module or feature (test/<name>.test.ts), helpers.ts; test/fixtures/:

@@ -29,6 +29,7 @@ import {
   unwiredCallbacks,
   type V2Gap,
 } from './rules/index.js';
+import type { JudgeEvent } from './usage.js';
 
 // --- Formatting ---
 
@@ -114,6 +115,8 @@ export interface EngineOptions {
   workspace?: string;
   /** How long the check waits for call sites; candidates that need them are dropped when it runs out. */
   callSiteBudgetMs?: number;
+  /** Called for each candidate the judge scored, from the cache or by a call; feeds the usage log. */
+  onJudge?: (event: JudgeEvent) => void;
 }
 
 /** Above this many structs to look up, one pass over the project replaces a search for each. */
@@ -685,16 +688,31 @@ export async function checkFiles(
     }
     const { questions, violation } = path.judge;
     const slice = buildSlice(facts, c, opts.taskContext);
+    const sliceJson = JSON.stringify(slice);
     const key = createHash('sha256')
       .update(opts.backend.name)
-      .update(JSON.stringify(slice))
+      .update(sliceJson)
       .update(Object.keys(questions).join())
       .digest('hex');
 
     let p: number | null = cache.get(key) ?? null;
-    if (p === null) {
+    const judged = {
+      rule: c.rule,
+      kind: c.kind,
+      file: facts.file,
+      line: c.line,
+      fingerprint: c.fingerprint,
+      sliceChars: sliceJson.length,
+    };
+    if (p !== null) {
+      opts.onJudge?.({ ...judged, cached: true, p });
+    } else {
+      const t0 = performance.now();
       try {
-        const { answers } = await withTimeout(opts.backend.systemOne(slice, questions), opts.judgeTimeoutMs ?? 8000);
+        const { answers, usage } = await withTimeout(
+          opts.backend.systemOne(slice, questions),
+          opts.judgeTimeoutMs ?? 8000,
+        );
         const verdict = answers.verdict;
         if (verdict?.type === 'choice') {
           p = verdict.probabilities[violation] ?? null;
@@ -702,8 +720,11 @@ export async function checkFiles(
             cache.set(key, p);
           }
         }
+        opts.onJudge?.({ ...judged, cached: false, latencyMs: performance.now() - t0, usage, p });
       } catch (e) {
-        errors.push(`${opts.backend.name}: ${(e as Error).message}`);
+        const error = (e as Error).message;
+        errors.push(`${opts.backend.name}: ${error}`);
+        opts.onJudge?.({ ...judged, cached: false, latencyMs: performance.now() - t0, p, error });
       }
     }
 

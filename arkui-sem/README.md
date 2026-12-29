@@ -61,3 +61,22 @@ Settings merge in this order: defaults < `~/.config/arkui-sem/config.json` < `.o
 API keys belong in the user config file only; `node dist/cli.js config --init` writes a starter file.
 The parser takes its ArkTS options from the HarmonyOS SDK: `ARKUI_SEM_SDK`, else DevEco Studio's (default install, or
 `DEVECO_STUDIO`); without one it uses the options bundled with the linter.
+
+## Usage log
+
+The plugin appends one JSON line per event to `usage.jsonl` in the data directory (`~/.cache/arkui-sem`, or `dataDir`),
+to show afterwards what it did in a session. The CLI doesn't write it. `ARKUI_SEM_USAGE_LOG` names another file, or
+`off` turns it off. The file isn't rotated; delete it to start over.
+
+Every line has `ts` (UTC) and `event`; all but `load` have `session`, the agent's session id.
+
+| `event` | Written | Fields |
+|---|---|---|
+| `load` | when the plugin starts | `backend`, `gate`, `directory` |
+| `check` | after each check | `trigger` (`edit`, `gate` or `tool`, for `arkui_check`), `files`, `findings`, `questions`, `errors` (messages), `ms`; a check that didn't finish has `failed` (the message) instead of the counts and `errors` |
+| `judge` | for each candidate sent to the judge | `trigger`, `backend`, `rule`, `kind`, `file`, `line`, `fingerprint`, `cached`, `sliceChars` (request size), `p` (null without a verdict); for a call, also `latencyMs`, `usage` (tokens, when the backend reports them) and `error` |
+| `edit` | after the check of an `.ets` edit | `tool`, `files`, `reported` (findings and questions added to the tool output; those already reported in the session are left out) |
+| `gate` | when the idle check has findings | `findings`, `followup` (false when the gate had already asked about them or reached its limit) |
+
+Candidates the facts decide alone have no `judge` line; their results count in `check`. The log holds file paths,
+but the plugin writes no source code and no keys to it. An error message can quote the backend's response.

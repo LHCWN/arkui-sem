@@ -2,6 +2,7 @@
 // what earlier ones reported.
 
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ArkuiSemPlugin } from '../src/opencode.js';
@@ -98,4 +99,48 @@ test('arkui_check tool scans a directory', async () => {
   const out = await hooks.tool.arkui_check.execute({ paths: ['test/fixtures'] }, ctx);
   assert.match(out, /6 finding\(s\), 1 question\(s\)/);
   assert.match(out, /NotePage\.ets:\d+ NotePage\.note/);
+});
+
+const usageLines = (path: string): any[] =>
+  readFileSync(path, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+
+test('the usage log records the load, edits, each check with its trigger and session, judge calls and the gate', () => {
+  const lines = usageLines(join(data, 'usage.jsonl'));
+  assert.equal(lines[0].event, 'load');
+  const of = (event: string) => lines.filter((l) => l.event === event);
+  assert.deepEqual([...new Set(of('check').map((l) => l.trigger))], ['edit', 'gate', 'tool']);
+  assert.deepEqual(
+    of('edit').map((l) => l.reported),
+    [2, 0, 2],
+  );
+  assert.deepEqual(
+    of('gate').map((l) => l.followup),
+    [true, false],
+  );
+  const [judge] = of('judge');
+  assert.equal(judge.session, 's1');
+  assert.equal(judge.backend, 'heuristic');
+  assert.equal(judge.cached, false);
+  assert.ok(judge.sliceChars > 0);
+});
+
+test('a check that cannot start is logged as failed', async () => {
+  const path = join(data, 'failed.jsonl');
+  process.env.ARKUI_SEM_USAGE_LOG = path;
+  const broken: any = await ArkuiSemPlugin(input, { backend: 'nope' });
+  const args = { filePath: 'test/fixtures/Feed.ets' };
+  await broken['tool.execute.after']({ tool: 'edit', sessionID: 's2', callID: 'c', args }, { output: 'ok' });
+  const [, check] = usageLines(path);
+  assert.equal(check.trigger, 'edit');
+  assert.match(check.failed, /Unknown backend "nope"/);
+});
+
+test('ARKUI_SEM_USAGE_LOG=off writes no log', async () => {
+  process.env.ARKUI_SEM_USAGE_LOG = 'off';
+  const dataDir = tempDir();
+  await ArkuiSemPlugin(input, { dataDir });
+  assert.ok(!existsSync(join(dataDir, 'usage.jsonl')));
 });

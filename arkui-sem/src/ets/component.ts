@@ -20,6 +20,7 @@ import { ts } from './parse.js';
 import { rebuiltElements } from './rebuilt.js';
 import { resources } from './resources.js';
 import type { FileScan } from './scan.js';
+import { boundKey } from './storage.js';
 import {
   armsOf,
   branchesOf,
@@ -322,6 +323,7 @@ export function rendersUi(m: Method): boolean {
 
 function fieldFact(m: ts.PropertyDeclaration, name: string, scan: FileScan): FieldFact {
   const line = scan.line(m.name);
+  const storageKey = boundKey(m);
   return {
     name,
     line,
@@ -337,6 +339,7 @@ function fieldFact(m: ts.PropertyDeclaration, name: string, scan: FileScan): Fie
     initializerWrites: [],
     calls: [],
     timeValue: timeValue(m.initializer),
+    ...(storageKey ? { storageKey } : {}),
     // The disable comment may sit above the decorators or directly above the field name.
     disabledRules: [...new Set([...scan.disabledAt(line), ...scan.disabledAt(scan.line(m))])],
   };

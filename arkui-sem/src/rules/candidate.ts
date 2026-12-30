@@ -77,10 +77,12 @@ export interface ForEachKeyStaleCandidate extends FieldCandidateBase<'R1', 'fore
 /** R1: a ForEach keyed by position whose items at a position change: ForEach keeps the row of an existing key. */
 export interface ForEachIndexKeyCandidate extends FieldCandidateBase<'R1', 'foreach-index-key'> {
   loop: LoopFact;
-  /** The writes that change which item sits at a position, in source order; `field` is the first one's. */
+  /** The component's writes that change which item sits at a position, in source order; `field` is the first one's. */
   shifts: IndexShift[];
   /** The only shifts are moves of the source's own array in methods, not in handlers in build(). */
   methodMovesOnly: boolean;
+  /** The source shows an AppStorage value that code outside the component changes; `shifts` is then empty. */
+  outside?: { writes: OutsideWrite[]; rebuildsRows: boolean };
   /** The row's reads of the item. */
   reads: RowRead[];
 }
@@ -89,6 +91,15 @@ export interface ForEachIndexKeyCandidate extends FieldCandidateBase<'R1', 'fore
  *  move: a write of that array that puts other items at existing positions (a reassignment, sort, splice). */
 export interface IndexShift extends FieldWrite {
   how: 'select' | 'move';
+}
+
+/** A change of the AppStorage key behind a field: a call, or another component's write of a @StorageLink to it. */
+export interface OutsideWrite {
+  field: FieldFact;
+  file: string;
+  line: number;
+  /** `AppStorage.setOrCreate(…)`, `this.cart = …`. */
+  text: string;
 }
 
 export interface KeyStaleRebuild {

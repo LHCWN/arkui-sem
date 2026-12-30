@@ -81,7 +81,7 @@ The compiler already rejects writes to a V2 `@Param` and `@Link` without `$` (ca
 |---|---|---|
 | R1 undecorated field, mutated and rendered (V1/V2) | ✅ Facts + Q_R1; MDP runs in the bench | Intent verdict (judge/agent) |
 | R1 ForEach: elements replaced under an unchanged key (`foreach-key-stale`) | ✅ V1, single file plus child components and builders across files; facts alone | Aliases beyond one local, V2 |
-| R1 ForEach keyed by index over changing items (`foreach-index-key`) | ✅ V1, single file; facts alone (a question when only methods move the list) | Sources written by a parent (`@Prop`, `@Link`), V2 |
+| R1 ForEach keyed by index over changing items (`foreach-index-key`) | ✅ V1, single file plus AppStorage values other files change; facts alone (a question when only methods move the list, or other code changes a stored array shown as it is) | Sources written by a parent (`@Prop`, `@Link`), V2 |
 | R1 LazyForEach source rebuilt or reassigned (`lazyforeach-source-rebuilt`) | ✅ V1, single file; facts alone (a finding when a state change redraws the source) | Cached or switched sources, nested holders, parent writes, V2 |
 | R1 state passed by value to a `@Builder` that draws it (`builder-value-arg`) | ✅ V1, calls drawn straight from build(), builders across files; facts alone (a finding) | Calls in loops, closures or an `if` on the same state, a first load after an await, state changed outside, V2 |
 | R4 wiring: `input-unbound`, `input-never-read` | ✅ V1, single file; facts alone (`input-unbound` a finding, `input-never-read` a question) | Path writes (`this.form.name = value`), V2 |

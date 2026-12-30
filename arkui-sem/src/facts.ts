@@ -133,6 +133,7 @@ export interface StorageWriteFact {
   line: number;
   /** `AppStorage.setOrCreate`. */
   call: string;
+  disabledRules: string[];
 }
 
 export interface FieldRead {

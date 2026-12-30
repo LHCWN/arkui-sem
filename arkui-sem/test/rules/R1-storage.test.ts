@@ -69,7 +69,7 @@ describe('foreach-index-key over a stored value', () => {
       assert.equal(f.subject, 'Shelves.books');
       assert.match(
         f.evidence,
-        /AppStorage value that other code changes \(AppStorage\.setOrCreate\(…\) in Library\.ets line 4\)/,
+        /reads this\.books from AppStorage, which other code changes \(AppStorage\.setOrCreate\(…\) in Library\.ets line 4\)/,
       );
       assert.deepEqual(
         f.related?.map((r) => r.line),
@@ -105,6 +105,26 @@ struct Editor {
     assert.equal(f.band, 'question');
   });
 
+  test('a finding when a getter splits a stored string', async () => {
+    const page = shelves({
+      members: "  get titles(): string[] {\n    return this.books.split(',')\n  }",
+      source: 'this.titles',
+    });
+    const [f] = await check(page, { 'Library.ets': SAVE });
+    assert.equal(f.band, 'finding');
+  });
+
+  test('each write named with the field it changes when the source reads two stored values', async () => {
+    const field = "@StorageLink('books') books: string = ''\n  @StorageLink('order') order: string = ''";
+    const members = '  sorted(): string[] {\n    const by = this.order\n    return sortBooks(this.books, by)\n  }';
+    const [f] = await check(shelves({ field, members, source: 'this.sorted()' }), {
+      'Library.ets': SAVE,
+      'Order.ets': store("AppStorage.set('order', titles)"),
+    });
+    assert.match(f.evidence, /this\.books: AppStorage\.setOrCreate\(…\) in Library\.ets line 4/);
+    assert.match(f.evidence, /this\.order: AppStorage\.set\(…\) in Order\.ets line 4/);
+  });
+
   test('one report when the component changes the value too', async () => {
     const members = "  sync() {\n    this.books = 'a'\n  }";
     assert.equal((await check(shelves({ members }), { 'Library.ets': SAVE })).length, 1);
@@ -117,10 +137,27 @@ describe('foreach-index-key over a stored value stays silent', () => {
       {},
       { 'Library.ets': store("AppStorage.setOrCreate('films', titles)") },
       { 'Library.ets': store("AppStorage.get<string>('books')") },
+      { 'Library.ets': store("AppStorage.link<string>('books')?.get()") },
       { 'Library.ets': store("AppStorage.setOrCreate('books', AppStorage.get<string>('books') ?? '')") },
     ];
     for (const files of others) {
       assert.deepEqual(await check(shelves(), files), []);
+    }
+  });
+
+  test('when every write is under a disable comment', async () => {
+    const off = '// arkui-sem-disable-next-line R1 -- set before the page opens';
+    const editor = `@Component
+struct Editor {
+  @StorageLink('books') text: string = ''
+  save() {
+    ${off}
+    this.text = 'new'
+  }
+  build() {}
+}`;
+    for (const text of [store(`${off}\n    AppStorage.set('books', titles)`), editor]) {
+      assert.deepEqual(await check(shelves(), { 'Other.ets': text }), []);
     }
   });
 

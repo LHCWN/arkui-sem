@@ -310,13 +310,19 @@ function describeKeyStale(candidate: CandidateOf<'foreach-key-stale'>): Descript
 function describeIndexKey(candidate: CandidateOf<'foreach-index-key'>): Description {
   const { loop } = candidate;
   const item = loop.itemParam ?? 'item';
+  const stored = unique((candidate.outside?.writes ?? []).map((write) => `this.${write.field.name}`));
   const writes = candidate.outside
-    ? unique(candidate.outside.writes.map((write) => `${write.text} in ${basename(write.file)} line ${write.line}`))
+    ? unique(
+        candidate.outside.writes.map(
+          (write) =>
+            `${stored.length > 1 ? `this.${write.field.name}: ` : ''}${write.text} in ${basename(write.file)} line ${write.line}`,
+        ),
+      )
     : unique(candidate.shifts.map((shift) => writeAt(shift.field.name, shift.write)));
   const shown = writes.slice(0, MAX_RELATED_SHOWN);
   const more = writes.length > shown.length ? `; and ${writes.length - shown.length} more` : '';
   const change = candidate.outside
-    ? `the source reads this.${candidate.field.name}, an AppStorage value that other code changes (${shown.join('; ')}${more})`
+    ? `the source reads ${stored.join(' and ')} from AppStorage, which other code changes (${shown.join('; ')}${more})`
     : `other items come to those positions (${writes.join('; ')})`;
   return {
     subject: `${candidate.component.name}.${candidate.field.name}`,

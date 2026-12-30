@@ -521,7 +521,8 @@ export function storageLoopCandidate(storage: StorageLoop, files: FileFacts[][])
     outside: {
       writes,
       // An outside write of the array the loop shows as it is may be an append, which leaves the old rows right.
-      rebuildsRows: loop.source.shape === 'call' && writes.some(({ field }) => !isShownArray(loop, field.name)),
+      rebuildsRows:
+        loop.source.shape === 'call' && writes.some(({ field }) => !isShownArray(loop, field.name) || isString(field)),
     },
     reads,
     fingerprint: indexKeyFingerprint(component, facts, loop, tag),
@@ -531,7 +532,7 @@ export function storageLoopCandidate(storage: StorageLoop, files: FileFacts[][])
 function outsideWrites(storage: StorageLoop, field: FieldFact, key: StorageKey, files: FileFacts[]): OutsideWrite[] {
   return files.flatMap((facts) => [
     ...facts.storageWrites
-      .filter((write) => sameStorageKey(write.key, key))
+      .filter((write) => !write.disabledRules.includes('R1') && sameStorageKey(write.key, key))
       .map((write) => ({ field, file: facts.file, line: write.line, text: `${write.call}(…)` })),
     ...facts.components
       .filter((component) => component !== storage.component)
@@ -543,11 +544,19 @@ function outsideWrites(storage: StorageLoop, field: FieldFact, key: StorageKey, 
         link.writes
           .filter(
             (write) =>
-              write.context !== 'render' && afterFirstLoad(write) && changesPositions(storage.loop, field.name, write),
+              write.context !== 'render' &&
+              afterFirstLoad(write) &&
+              !write.disabledRules.includes('R1') &&
+              changesPositions(storage.loop, field.name, write),
           )
           .map((write) => ({ field, file: facts.file, line: write.line, text: writeText(link.name, write) })),
       ),
   ]);
+}
+
+/** A stored string holds no rows itself, also at the start of the source's chain (`this.names.split(',')`). */
+function isString(field: FieldFact): boolean {
+  return field.typeRef?.kind === 'keyword' && field.typeRef.name === 'string';
 }
 
 /** The field holds the array whose own elements the source shows. */

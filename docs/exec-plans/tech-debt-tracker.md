@@ -22,7 +22,8 @@
   behind a `@StorageLink` or `@StorageProp`: a source a parent changes (`@Prop`, `@Link`) or a `LocalStorage` value is
   not followed. A constant key is matched by its name, so a string in one file and a constant for it in another don't
   meet. A write directly in `onCreate`, `onWindowStageCreate` or `aboutToAppear` counts as startup; one in a helper
-  they call doesn't, so a value set only that way still fires. A helper `aboutToAppear` calls from a promise continuation (`.then(() => this.load())`) doesn't
+  they call doesn't, so a value set only that way still fires.
+  A write through an `AppStorage.link` handle is not seen. A helper `aboutToAppear` calls from a promise continuation (`.then(() => this.load())`) doesn't
   count as the first load, so its writes fire. The if-arm exclusion follows @Builders and methods back to build()
   through `this.m` uses in the component only: a builder passed as `@BuilderParam` or a method other code also calls
   gets no arms, and a write in a timer started in the other arm, which may run after the switch, is still excluded. A

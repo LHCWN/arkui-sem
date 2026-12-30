@@ -4,8 +4,8 @@ import { ts } from './parse.js';
 import type { FileScan } from './scan.js';
 import { expressionName, isFunction, unwrap } from './syntax.js';
 
-/** `link` returns a two-way handle. The capitalized names are the deprecated spellings. */
-const WRITES = new Set(['set', 'setOrCreate', 'link', 'Set', 'SetOrCreate', 'Link']);
+/** The capitalized names are the deprecated spellings. */
+const WRITES = new Set(['set', 'setOrCreate', 'Set', 'SetOrCreate']);
 const READS = new Set(['get', 'Get']);
 const BINDINGS = new Set(['StorageLink', 'StorageProp']);
 /** They run before the UI they start is drawn. */
@@ -27,7 +27,12 @@ export function storageWrites(scan: FileScan): StorageWriteFact[] {
   const visit = (node: ts.Node) => {
     const key = ts.isCallExpression(node) ? storageKey(node, WRITES) : undefined;
     if (key && ts.isCallExpression(node) && !keepsValue(node, key) && !runsAtStartup(node)) {
-      out.push({ key, line: scan.line(node), call: expressionName(node.expression) ?? '' });
+      out.push({
+        key,
+        line: scan.line(node),
+        call: expressionName(node.expression) ?? '',
+        disabledRules: scan.disabledFor(node),
+      });
     }
     ts.forEachChild(node, visit);
   };

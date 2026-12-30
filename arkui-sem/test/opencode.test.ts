@@ -164,7 +164,9 @@ test('a key that the backend echoes in an error is redacted in the usage log', a
   process.env.ARKUI_SEM_USAGE_LOG = path;
   const apiKey = 'sk-test-0123456789';
   const { url, requests } = await jsonServer((r) => [401, { error: `invalid key: ${r.auth}` }]);
-  const options = { backend: 'deepseek-flash', dataDir: tempDir(), deepseek: { apiKey, baseUrl: url } };
+  // fetch trims the header, so a key pasted with a line break at its end still works.
+  const deepseek = { apiKey: `${apiKey}\n`, baseUrl: url };
+  const options = { backend: 'deepseek-flash', dataDir: tempDir(), deepseek };
   const denied: any = await ArkuiSemPlugin(input, options);
   const args = { filePath: 'test/fixtures/Feed.ets' };
   await denied['tool.execute.after']({ tool: 'edit', sessionID: 's4', callID: 'c', args }, { output: 'ok' });

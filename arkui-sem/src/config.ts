@@ -243,11 +243,9 @@ export function usageLogPath(s: Settings) {
   return v === 'off' ? undefined : (v ?? join(s.dataDir, 'usage.jsonl'));
 }
 
-/** The configured keys, for redaction. */
+/** The configured keys as fetch sends them (trimmed), for redaction. */
 export function secrets({ credentials: c }: Settings): string[] {
-  return [c.deepseekApiKey, c.typesafeApiKey, c.cloudflareApiToken, c.openrouterApiKey].filter((v): v is string =>
-    Boolean(v),
-  );
+  return [c.deepseekApiKey, c.typesafeApiKey, c.cloudflareApiToken, c.openrouterApiKey].flatMap((v) => v?.trim() || []);
 }
 
 function mask(v?: string) {

@@ -28,6 +28,7 @@ Semantic lint for ArkTS/ArkUI declarative state (opencode v1 plugin + CLI). See 
 - `src/judge.ts`: System One backends, questions, slices; the backend registry (`BACKENDS`).
 - `src/engine.ts`: candidates → slices → judge → findings (≥ 0.8) and questions (0.5–0.8). A kind is the rule that emits it plus one entry in `KINDS` and one in `FIELD_SLICE` (`judge.ts`); the compiler checks both.
 - `src/opencode.ts`: the plugin (post-edit feedback, idle gate, tool `arkui_check`).
+- `src/usage.ts`: the plugin's usage log (`usage.jsonl`; events in `README.md`).
 - `src/config.ts`: settings merge order; `src/cli.ts`: `check`, `config`.
 - `scripts/install.mjs`: installs the plugin into an opencode or DevEco Code project, or globally.
 

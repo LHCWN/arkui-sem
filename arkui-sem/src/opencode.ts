@@ -1,9 +1,10 @@
 import { type Plugin, tool } from '@opencode-ai/plugin';
-import { cachePath, loadSettings } from './config.js';
+import { cachePath, loadSettings, secrets, usageLogPath } from './config.js';
 import { checkFiles, type Finding, formatForAgent } from './engine.js';
 import { absolute, editedFiles, etsFiles } from './files.js';
 import { createBackend, type SystemOneBackend } from './judge.js';
 import { ProjectIndex } from './project.js';
+import { UsageLog } from './usage.js';
 
 const EDIT_TOOLS = new Set(['edit', 'write', 'multiedit', 'patch', 'apply_patch']);
 const MAX_GATE_FOLLOWUPS = 3;
@@ -21,6 +22,7 @@ interface SessionState {
 export const ArkuiSemPlugin: Plugin = async ({ client, directory }, options) => {
   const settings = loadSettings(options, directory);
   const sessions = new Map<string, SessionState>();
+  const usage = new UsageLog(usageLogPath(settings), secrets(settings));
   let backend: SystemOneBackend | undefined;
 
   function log(level: 'debug' | 'info' | 'warn' | 'error', message: string) {
@@ -38,23 +40,45 @@ export const ArkuiSemPlugin: Plugin = async ({ client, directory }, options) => 
 
   const project = new ProjectIndex();
 
-  async function run(files: string[], callSiteBudgetMs?: number): Promise<Finding[]> {
-    backend ??= await createBackend(settings.backend, settings.credentials);
-    const { findings, errors } = await checkFiles(files, {
-      backend,
-      thresholds: settings.thresholds,
-      cachePath: cachePath(settings),
-      judgeTimeoutMs: settings.judgeTimeoutMs,
-      project,
-      workspace: directory,
-      callSiteBudgetMs,
-    });
-    if (errors.length) {
-      await log('warn', errors.join('; '));
+  /** One check; `trigger` and `session` label its usage-log lines. */
+  async function run(
+    files: string[],
+    trigger: 'edit' | 'gate' | 'tool',
+    session: string,
+    callSiteBudgetMs?: number,
+  ): Promise<Finding[]> {
+    const t0 = performance.now();
+    const label = { session, trigger, files: files.length };
+    try {
+      backend ??= await createBackend(settings.backend, settings.credentials);
+      const { findings, errors } = await checkFiles(files, {
+        backend,
+        thresholds: settings.thresholds,
+        cachePath: cachePath(settings),
+        judgeTimeoutMs: settings.judgeTimeoutMs,
+        project,
+        workspace: directory,
+        callSiteBudgetMs,
+        onJudge: (e) => usage.write('judge', { session, trigger, backend: backend?.name, ...e }),
+      });
+      usage.write('check', {
+        ...label,
+        findings: findings.filter((f) => f.band === 'finding').length,
+        questions: findings.filter((f) => f.band === 'question').length,
+        errors,
+        ms: performance.now() - t0,
+      });
+      if (errors.length) {
+        await log('warn', errors.join('; '));
+      }
+      return findings;
+    } catch (e) {
+      usage.write('check', { ...label, failed: (e as Error).message, ms: performance.now() - t0 });
+      throw e;
     }
-    return findings;
   }
 
+  usage.write('load', { backend: settings.backend, gate: settings.gate, directory });
   await log(
     'info',
     `loaded (backend=${settings.backend}, gate=${settings.gate}, config=${settings.sources.join(', ') || 'none'})`,
@@ -77,10 +101,18 @@ export const ArkuiSemPlugin: Plugin = async ({ client, directory }, options) => 
         for (const f of files) {
           s.touched.add(f);
         }
-        const fresh = (await run(files, EDIT_CALL_SITE_BUDGET_MS)).filter((f) => !s.reported.has(f.fingerprint));
+        const fresh = (await run(files, 'edit', input.sessionID, EDIT_CALL_SITE_BUDGET_MS)).filter(
+          (f) => !s.reported.has(f.fingerprint),
+        );
         for (const f of fresh) {
           s.reported.add(f.fingerprint);
         }
+        usage.write('edit', {
+          session: input.sessionID,
+          tool: input.tool,
+          files: files.length,
+          reported: fresh.length,
+        });
         if (fresh.length > 0) {
           output.output = `${output.output}\n\n${formatForAgent(fresh, directory)}`;
         }
@@ -100,7 +132,9 @@ export const ArkuiSemPlugin: Plugin = async ({ client, directory }, options) => 
         return;
       }
       try {
-        const confident = (await run([...s.touched], GATE_CALL_SITE_BUDGET_MS)).filter((f) => f.band === 'finding');
+        const confident = (await run([...s.touched], 'gate', id, GATE_CALL_SITE_BUDGET_MS)).filter(
+          (f) => f.band === 'finding',
+        );
         const key = confident
           .map((f) => f.fingerprint)
           .sort()
@@ -110,22 +144,33 @@ export const ArkuiSemPlugin: Plugin = async ({ client, directory }, options) => 
           return;
         }
         if (key === s.lastGateKey || s.followups >= MAX_GATE_FOLLOWUPS) {
+          usage.write('gate', { session: id, findings: confident.length, followup: false });
           await log('info', `${confident.length} unresolved finding(s) in session ${id}; gate already used`);
           return;
         }
         s.followups++;
         s.lastGateKey = key;
-        await client.session.promptAsync({
-          path: { id },
-          body: {
-            parts: [
-              {
-                type: 'text',
-                text: `${formatForAgent(confident, directory)}\n\nBefore finishing: fix these, or if one is intentional, add the disable comment with a reason.`,
-              },
-            ],
-          },
-        });
+        const gate = { session: id, findings: confident.length };
+        try {
+          // Without throwOnError the client resolves when the server rejects the prompt.
+          await client.session.promptAsync({
+            path: { id },
+            body: {
+              parts: [
+                {
+                  type: 'text',
+                  text: `${formatForAgent(confident, directory)}\n\nBefore finishing: fix these, or if one is intentional, add the disable comment with a reason.`,
+                },
+              ],
+            },
+            throwOnError: true,
+          });
+          usage.write('gate', { ...gate, followup: true });
+        } catch (e) {
+          const failed = e instanceof Error ? e.message : JSON.stringify(e);
+          usage.write('gate', { ...gate, followup: false, failed });
+          throw new Error(failed);
+        }
       } catch (e) {
         await log('error', `end-of-turn gate failed: ${(e as Error).message}`);
       }
@@ -143,7 +188,7 @@ export const ArkuiSemPlugin: Plugin = async ({ client, directory }, options) => 
         },
         async execute(args, ctx) {
           const files = (args.paths?.length ? args.paths : ['.']).flatMap((p) => etsFiles(absolute(p, ctx.directory)));
-          const findings = await run(files);
+          const findings = await run(files, 'tool', ctx.sessionID);
           return formatForAgent(findings, ctx.directory) || `arkui-sem: no findings in ${files.length} .ets file(s).`;
         },
       }),

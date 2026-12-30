@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { checkFiles, formatForAgent, toFinding } from '../src/engine.js';
+import type { JudgeEvent } from '../src/usage.js';
 import { extract, put, tempDir } from './helpers.js';
 
 const bug = {
@@ -188,6 +189,28 @@ test('a missing file is reported once as an error', async () => {
   assert.deepEqual(findings, []);
   assert.equal(errors.length, 1);
   assert.match(errors[0], /Missing\.ets: ENOENT/);
+});
+
+test('onJudge reports a call to the judge, then the cached answer', async () => {
+  const cachePath = join(tempDir(), 'judgments.json');
+  const calls: JudgeEvent[] = [];
+  await checkFiles([file], { backend: bug, cachePath, onJudge: (e) => calls.push(e) });
+  await checkFiles([file], { backend: bug, cachePath, onJudge: (e) => calls.push(e) });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].cached, false);
+  assert.equal(typeof calls[0].latencyMs, 'number');
+  assert.equal(calls[1].cached, true);
+  assert.equal(calls[1].p, 1);
+  assert.equal(calls[0].fingerprint, calls[1].fingerprint);
+});
+
+test('onJudge reports a judge call that failed', async () => {
+  const calls: JudgeEvent[] = [];
+  const down = { name: 'down', systemOne: () => Promise.reject(new Error('no connection')) };
+  await checkFiles([file], { backend: down, onJudge: (e) => calls.push(e) });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].error, 'no connection');
+  assert.equal(calls[0].p, null);
 });
 
 /** An R2 ownership-intent question about the first field of a component with the given decorator and field. */

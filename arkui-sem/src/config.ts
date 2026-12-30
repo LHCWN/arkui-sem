@@ -237,6 +237,19 @@ export function cachePath(s: Settings) {
   return join(s.dataDir, 'judgments.json');
 }
 
+/** The plugin's usage log: `<dataDir>/usage.jsonl`, another file with ARKUI_SEM_USAGE_LOG, none with `off`. */
+export function usageLogPath(s: Settings) {
+  const v = env('ARKUI_SEM_USAGE_LOG');
+  return v === 'off' ? undefined : (v ?? join(s.dataDir, 'usage.jsonl'));
+}
+
+/** The configured keys as fetch sends them (trimmed), for redaction. Plugin options can hold values of any type. */
+export function secrets({ credentials: c }: Settings): string[] {
+  return [c.deepseekApiKey, c.typesafeApiKey, c.cloudflareApiToken, c.openrouterApiKey].flatMap(
+    (v) => (typeof v === 'string' && v.trim()) || [],
+  );
+}
+
 function mask(v?: string) {
   return v === undefined ? undefined : v.length <= 8 ? '****' : `${v.slice(0, 3)}…${v.slice(-4)}`;
 }

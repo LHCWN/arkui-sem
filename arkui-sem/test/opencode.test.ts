@@ -177,6 +177,10 @@ test('a key that the backend echoes in an error is redacted in the usage log', a
   assert.doesNotMatch(readFileSync(path, 'utf8'), new RegExp(apiKey));
 });
 
+test('a key option that is no string does not stop the plugin from loading', async () => {
+  await ArkuiSemPlugin(input, { backend: 'heuristic', deepseek: { apiKey: false } });
+});
+
 test('ARKUI_SEM_USAGE_LOG=off writes no log', async () => {
   process.env.ARKUI_SEM_USAGE_LOG = 'off';
   const dataDir = tempDir();

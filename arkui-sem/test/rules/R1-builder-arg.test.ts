@@ -138,6 +138,11 @@ describe('builder-value-arg stays silent', () => {
     const reset = `${BADGE}\n  private reset() { this.count = 0 }\n  aboutToDisappear() { this.reset() }`;
     silent(`      ${badge}`, reset);
     fires(`      Button('reset').onClick(() => { this.reset() })\n      ${badge}`, reset);
+    fires(`      ${badge}`, `${reset}\n  @State @Watch('reset') day: number = 0`);
+    fires(
+      `      ${badge}`,
+      `${reset.replace('aboutToDisappear', 'aboutToAppear')}\n  @Prop @Watch('reset') day: number`,
+    );
     silent(`      ${badge}`);
   });
 

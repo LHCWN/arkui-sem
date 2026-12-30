@@ -124,9 +124,10 @@ export function component(
     });
   }
   const external = externalMethods(scans);
-  const setup = methodsOnlyFrom('aboutToAppear', scans, false);
-  const loading = methodsOnlyFrom('aboutToAppear', scans, true);
-  const teardown = methodsOnlyFrom('aboutToDisappear', scans, true);
+  const watchers = watchCallbacks(s);
+  const setup = methodsOnlyFrom('aboutToAppear', scans, watchers, false);
+  const loading = methodsOnlyFrom('aboutToAppear', scans, watchers, true);
+  const teardown = methodsOnlyFrom('aboutToDisappear', scans, watchers, true);
   for (const f of fields) {
     for (const w of f.writes) {
       w.external = external.has(w.method);
@@ -792,11 +793,24 @@ function readsTime(e: ts.Node): boolean {
   return ts.forEachChild(e, (c) => readsTime(c) || undefined) ?? false;
 }
 
+/** The methods the component's fields name in `@Watch('method')`. */
+function watchCallbacks(s: ts.StructDeclaration): Set<string> {
+  return new Set(
+    s.members
+      .flatMap((m) => (ts.canHaveDecorators(m) ? (ts.getDecorators(m) ?? []) : []))
+      .flatMap(({ expression }) => {
+        const [name] =
+          ts.isCallExpression(expression) && calleeName(expression) === 'Watch' ? expression.arguments : [];
+        return name && ts.isStringLiteralLike(name) ? [name.text] : [];
+      }),
+  );
+}
+
 /** The methods that run only from a lifecycle hook: the hook, and helpers whose every use is a call outside handlers in
  *  such a method, with no await before it in its scope. For aboutToAppear these run before the first build(), and code
  *  after an await may run after it; an await in another callback (`setTimeout(async () => …)`) doesn't delay the call.
- *  afterAwait: also calls after an await. */
-function methodsOnlyFrom(hook: string, scans: MethodWalk[], afterAwait: boolean): Set<string> {
+ *  watchers: the @Watch callbacks, which also run on a state change. afterAwait: also calls after an await. */
+function methodsOnlyFrom(hook: string, scans: MethodWalk[], watchers: Set<string>, afterAwait: boolean): Set<string> {
   if (!scans.some((scan) => scan.method.name === hook)) {
     return new Set();
   }
@@ -815,6 +829,7 @@ function methodsOnlyFrom(hook: string, scans: MethodWalk[], afterAwait: boolean)
       const name = scan.method.name;
       if (
         !only.has(name) &&
+        !watchers.has(name) &&
         scan.method.kind === 'method' &&
         scans.some((other) => other.uses.some((use) => use.name === name)) &&
         onlyFrom(name)

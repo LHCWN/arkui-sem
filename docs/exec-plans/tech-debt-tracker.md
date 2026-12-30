@@ -18,8 +18,12 @@
   A first load after an await counts only for a loop outside any `if`: under one, the arm may open only after the load
   (a loading flag), so a loop drawn before the load ends goes quiet too.
   The evidence doesn't say when the source class's `registerDataChangeListener` keeps no listener.
-- `foreach-index-key` (R1) is V1 only and sees writes in the component: a source a parent changes (`@Prop`, `@Link`)
-  is not followed. A helper `aboutToAppear` calls from a promise continuation (`.then(() => this.load())`) doesn't
+- `foreach-index-key` (R1) is V1 only and sees writes in the component, and outside it only those of an AppStorage key
+  behind a `@StorageLink` or `@StorageProp`: a source a parent changes (`@Prop`, `@Link`) or a `LocalStorage` value is
+  not followed. A constant key is matched by its name, so a string in one file and a constant for it in another don't
+  meet. A write directly in `onCreate`, `onWindowStageCreate` or `aboutToAppear` counts as startup; one in a helper
+  they call doesn't, so a value set only that way still fires.
+  A write through an `AppStorage.link` handle is not seen. A helper `aboutToAppear` calls from a promise continuation (`.then(() => this.load())`) doesn't
   count as the first load, so its writes fire. The if-arm exclusion follows @Builders and methods back to build()
   through `this.m` uses in the component only: a builder passed as `@BuilderParam` or a method other code also calls
   gets no arms, and a write in a timer started in the other arm, which may run after the switch, is still excluded. A

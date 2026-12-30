@@ -4,9 +4,19 @@ import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import JSON5 from 'json5';
 import { EtsExtractor } from './ets/extract.js';
-import type { CallSite, CallSites, ComponentFact, Declaration, FactExtractor, FileFacts, Project } from './facts.js';
-import { declares } from './queries.js';
-import { FileSearch, listEtsFiles, type SearchTerms, type TextSearch } from './search.js';
+import type {
+  CallSite,
+  CallSites,
+  ComponentFact,
+  Declaration,
+  FactExtractor,
+  FileFacts,
+  Project,
+  SearchOptions,
+  StorageKey,
+} from './facts.js';
+import { declares, lastName } from './queries.js';
+import { escaped, FileSearch, listEtsFiles, type SearchTerms, type TextSearch } from './search.js';
 
 /** A whole-project pass over call sites. */
 interface EdgeScan {
@@ -224,7 +234,7 @@ export class ProjectIndex implements Project {
    * the scan reads the whole project. Undefined when the file belongs to no project, so nothing was searched.
    * Synchronous by design: a check must not see a refresh of this index mid-scan.
    */
-  callSites(decl: Declaration, options: { budgetMs?: number; workspace?: string } = {}): CallSites | undefined {
+  callSites(decl: Declaration, options: SearchOptions = {}): CallSites | undefined {
     const dirs = this.projectDirs(decl.facts.file, options.workspace);
     if (dirs.length === 0) {
       return undefined;
@@ -263,10 +273,7 @@ export class ProjectIndex implements Project {
    * those left when budgetMs ran out, and directories the search could not read. The search is shared by the calls of
    * one check; a refresh while it runs is harmless, and files parsed after it are read as they are then.
    */
-  searchCallSites(
-    decl: Declaration,
-    options: { budgetMs?: number; workspace?: string } = {},
-  ): Promise<CallSites | undefined> {
+  searchCallSites(decl: Declaration, options: SearchOptions = {}): Promise<CallSites | undefined> {
     const dirs = this.projectDirs(decl.facts.file, options.workspace);
     if (dirs.length === 0) {
       return Promise.resolve(undefined);
@@ -274,6 +281,26 @@ export class ProjectIndex implements Project {
     const deadline = performance.now() + (options.budgetMs ?? Number.POSITIVE_INFINITY);
     const key = `${directoryKey(dirs[0])}#${edgeKey(decl.facts.file, decl.name)}`;
     return memo(this.searches, key, () => this.findSites(decl, dirs, deadline));
+  }
+
+  async searchStorageKey(key: StorageKey, from: FileFacts, options: SearchOptions = {}): Promise<FileFacts[]> {
+    const deadline = performance.now() + (options.budgetMs ?? Number.POSITIVE_INFINITY);
+    const dirs = this.projectDirs(from.file, options.workspace);
+    const terms: SearchTerms = key.literal
+      ? { words: [], patterns: [`['"\`]${escaped(key.text)}['"\`]`] }
+      : { words: [lastName(key.text)], patterns: [] };
+    const { files } = dirs.length > 0 ? await this.search.search(dirs, terms) : { files: [] };
+    const out = [from];
+    for (const file of files.sort()) {
+      if (performance.now() >= deadline) {
+        break;
+      }
+      const facts = sameFile(resolve(file), resolve(from.file)) ? undefined : this.parsed.get(file);
+      if (facts) {
+        out.push(facts);
+      }
+    }
+    return out;
   }
 
   private async findSites(decl: Declaration, dirs: string[], deadline: number): Promise<CallSites> {

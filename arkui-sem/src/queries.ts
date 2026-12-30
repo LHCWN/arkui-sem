@@ -13,6 +13,7 @@ import type {
   FileFacts,
   LoopFact,
   PathSegment,
+  StorageKey,
   TypeFact,
   TypeRef,
   ValueUses,
@@ -257,6 +258,15 @@ export function pathText(path?: PathSegment[]): string {
     .join('');
 }
 
+/** A write as the agent reads it: `this.items = …`, `this.items[…] = …`, `this.items.sort(…)`. */
+export function writeText(field: string, write: WriteFact): string {
+  const path = write.path ?? [];
+  // A call's path ends in an empty index for the container it changes.
+  return write.call === undefined
+    ? `this.${field}${pathText(path)} = …`
+    : `this.${field}${pathText(path.slice(0, -1))}.${write.call}(…)`;
+}
+
 /** The lines build()/@Builder renders the field on, each once: direct reads, then reads in helpers, each in source order. */
 export function readLines(f: FieldFact): number[] {
   return [...new Set(renderingReads(f).map((r) => r.line))];
@@ -292,6 +302,21 @@ export function objectLinkTypes(facts: FileFacts): string[] {
 /** The container a mutating call changes (see PathSegment). */
 export function isCallSegment(s: PathSegment | undefined): boolean {
   return s !== undefined && isIndex(s) && s.index === '';
+}
+
+/** `CART` in `Keys.CART`. */
+export function lastName(name: string): string {
+  return name.slice(name.lastIndexOf('.') + 1);
+}
+
+/** Two spellings of one AppStorage key. A constant is known by its name: `CART` or `this.CART` is `Keys.CART`, while
+ *  `Orders.LIST` is not `Trips.LIST`. */
+export function sameStorageKey(a: StorageKey, b: StorageKey): boolean {
+  const bare = (key: StorageKey) => /^(?:this\.)?[^.]+$/.test(key.text);
+  return (
+    a.literal === b.literal &&
+    (a.text === b.text || (!a.literal && lastName(a.text) === lastName(b.text) && (bare(a) || bare(b))))
+  );
 }
 
 /** The property name of a segment, or the index as written (`[i]`). */

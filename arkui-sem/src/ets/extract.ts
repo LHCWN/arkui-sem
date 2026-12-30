@@ -6,6 +6,7 @@ import { builderFact } from './loops.js';
 import { moduleLinks } from './modules.js';
 import { defaultParser, type EtsParser, ts } from './parse.js';
 import { FileScan } from './scan.js';
+import { storageWrites } from './storage.js';
 import { decoratorNames, hasParseErrors } from './syntax.js';
 import { typeFactOf } from './types.js';
 import { componentUses } from './uses.js';
@@ -55,6 +56,7 @@ export class EtsExtractor implements FactExtractor {
       ...links,
       componentUses: componentUses(scan, callable),
       builders: builderFunctions.map((f) => builderFact(f.name.text, f, scan, names)),
+      storageWrites: storageWrites(scan),
       parseErrors: hasParseErrors(scan.sf),
       lines: text.split(/\r?\n/),
     };

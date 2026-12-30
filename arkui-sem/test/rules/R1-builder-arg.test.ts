@@ -138,7 +138,8 @@ describe('builder-value-arg stays silent', () => {
     const reset = `${BADGE}\n  private reset() { this.count = 0 }\n  aboutToDisappear() { this.reset() }`;
     silent(`      ${badge}`, reset);
     fires(`      Button('reset').onClick(() => { this.reset() })\n      ${badge}`, reset);
-    fires(`      ${badge}`, `${reset}\n  @State @Watch('reset') day: number = 0`);
+    const next = "      Button('next').onClick(() => { this.day++ })";
+    fires(`${next}\n      ${badge}`, `${reset}\n  @State @Watch('reset') day: number = 0`);
     fires(
       `      ${badge}`,
       `${reset.replace('aboutToDisappear', 'aboutToAppear')}\n  @Prop @Watch('reset') day: number`,
@@ -177,6 +178,8 @@ describe('builder-value-arg stays silent', () => {
     silent(`${note}\n      this.Badge('t', this.cart.title)`);
     fires(`${title}\n      this.Badge('t', this.cart.title)`);
     silent(`${title}\n      this.Show(this.cart, 't')`, cart);
+    const list = '  @Builder List2(items: string[], label: string) { Text(label + items.length) }';
+    silent("      Button('a').onClick(() => { this.items.push('x') })\n      this.List2(this.items, 'n')", list);
   });
 
   test('V2, a plain field, a builder that can’t be found', () => {

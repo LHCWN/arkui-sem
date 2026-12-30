@@ -243,6 +243,13 @@ export function usageLogPath(s: Settings) {
   return v === 'off' ? undefined : (v ?? join(s.dataDir, 'usage.jsonl'));
 }
 
+/** The configured keys, for redaction. */
+export function secrets({ credentials: c }: Settings): string[] {
+  return [c.deepseekApiKey, c.typesafeApiKey, c.cloudflareApiToken, c.openrouterApiKey].filter((v): v is string =>
+    Boolean(v),
+  );
+}
+
 function mask(v?: string) {
   return v === undefined ? undefined : v.length <= 8 ? '****' : `${v.slice(0, 3)}…${v.slice(-4)}`;
 }

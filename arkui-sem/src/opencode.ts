@@ -1,5 +1,5 @@
 import { type Plugin, tool } from '@opencode-ai/plugin';
-import { cachePath, loadSettings, usageLogPath } from './config.js';
+import { cachePath, loadSettings, secrets, usageLogPath } from './config.js';
 import { checkFiles, type Finding, formatForAgent } from './engine.js';
 import { absolute, editedFiles, etsFiles } from './files.js';
 import { createBackend, type SystemOneBackend } from './judge.js';
@@ -22,7 +22,7 @@ interface SessionState {
 export const ArkuiSemPlugin: Plugin = async ({ client, directory }, options) => {
   const settings = loadSettings(options, directory);
   const sessions = new Map<string, SessionState>();
-  const usage = new UsageLog(usageLogPath(settings));
+  const usage = new UsageLog(usageLogPath(settings), secrets(settings));
   let backend: SystemOneBackend | undefined;
 
   function log(level: 'debug' | 'info' | 'warn' | 'error', message: string) {

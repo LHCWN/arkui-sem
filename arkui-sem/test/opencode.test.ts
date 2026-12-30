@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ArkuiSemPlugin } from '../src/opencode.js';
-import { ROOT, tempDir } from './helpers.js';
+import { jsonServer, ROOT, tempDir } from './helpers.js';
 
 const data = tempDir();
 process.env.ARKUI_SEM_DATA_DIR = data;
@@ -157,6 +157,22 @@ test('a follow-up the server rejects is logged as failed, not sent', async () =>
   assert.equal(gate.length, 1);
   assert.equal(gate[0].followup, false);
   assert.match(gate[0].failed, /BadRequest/);
+});
+
+test('a key that the backend echoes in an error is redacted in the usage log', async () => {
+  const path = join(data, 'echoed.jsonl');
+  process.env.ARKUI_SEM_USAGE_LOG = path;
+  const apiKey = 'sk-test-0123456789';
+  const { url, requests } = await jsonServer((r) => [401, { error: `invalid key: ${r.auth}` }]);
+  const options = { backend: 'deepseek-flash', dataDir: tempDir(), deepseek: { apiKey, baseUrl: url } };
+  const denied: any = await ArkuiSemPlugin(input, options);
+  const args = { filePath: 'test/fixtures/Feed.ets' };
+  await denied['tool.execute.after']({ tool: 'edit', sessionID: 's4', callID: 'c', args }, { output: 'ok' });
+  assert.match(requests[0].auth ?? '', new RegExp(apiKey));
+  const lines = usageLines(path);
+  assert.match(lines.find((l) => l.event === 'judge').error, /invalid key: Bearer \[redacted\]/);
+  assert.match(lines.find((l) => l.event === 'check').errors[0], /\[redacted\]/);
+  assert.doesNotMatch(readFileSync(path, 'utf8'), new RegExp(apiKey));
 });
 
 test('ARKUI_SEM_USAGE_LOG=off writes no log', async () => {

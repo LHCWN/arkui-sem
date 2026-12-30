@@ -21,7 +21,11 @@ export interface JudgeEvent {
 }
 
 export class UsageLog {
-  constructor(private readonly path: string | undefined) {}
+  /** `secrets` are replaced in every logged text: an error message can echo the key it was sent. */
+  constructor(
+    private readonly path: string | undefined,
+    private readonly secrets: string[] = [],
+  ) {}
 
   write(event: string, fields: Record<string, unknown>) {
     if (!this.path) {
@@ -29,9 +33,15 @@ export class UsageLog {
     }
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      appendFileSync(this.path, `${JSON.stringify({ ts: new Date().toISOString(), event, ...fields })}\n`);
+      const entry = { ts: new Date().toISOString(), event, ...fields };
+      const line = JSON.stringify(entry, (_, value) => (typeof value === 'string' ? this.redact(value) : value));
+      appendFileSync(this.path, `${line}\n`);
     } catch {
       // A log that can't be written is skipped.
     }
+  }
+
+  private redact(text: string): string {
+    return this.secrets.reduce((redacted, secret) => redacted.replaceAll(secret, '[redacted]'), text);
   }
 }

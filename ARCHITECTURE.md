@@ -44,7 +44,7 @@ arkui-sem/                               the linter (opencode plugin, package ar
   src/files.ts         .ets discovery under a path; the files an agent's edit touched
   src/rules/           one module per rule on one file's facts: R1.ts (undecorated-mutated-rendered, nested-write-unobserved,
                        depth-aware, V2 gaps; foreach-key-stale, foreach-index-key (with the files that mention a storage key, given by the engine),
-                       lazyforeach-source-rebuilt), R2.ts (event-unwired, given call sites by the engine), R3.ts (unreleased-resource),
+                       lazyforeach-source-rebuilt, builder-value-arg), R2.ts (event-unwired, given call sites by the engine), R3.ts (unreleased-resource),
                        R4.ts (input-unbound, input-never-read: text inputs wired one way; selection-never-written);
                        candidate.ts (candidate, kinds, fingerprint), index.ts (candidates())
   src/ets/parse.ts     ArkTS parser: ohos-typescript with the SDK ets-loader options (bundled copy: src/ets/options.json,
@@ -56,6 +56,7 @@ arkui-sem/                               the linter (opencode plugin, package ar
                        where an access sits (climb: handler, loop, attribute)
   src/ets/loops.ts     loop facts (ForEach/LazyForEach: source, key, what the row does with the item, the components it
                        creates) and builder facts (what each @Builder parameter is read for, passed to a builder or to a child)
+  src/ets/calls.ts     builder calls drawn straight from build(), with the fields each by-value argument reads
   src/ets/rebuilt.ts   rebuilt elements on writes: the new objects a write puts where a field's elements were (map, a loop
                        that pushes, a copy written at an index, an index write, splice), with the properties each keeps
   src/ets/resources.ts R3 facts: listeners, subscriptions, timers and their release

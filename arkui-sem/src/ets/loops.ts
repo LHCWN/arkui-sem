@@ -304,7 +304,7 @@ function flagsTested(cond: ts.Expression, item: string): string[] {
 }
 
 /** The component's fields an expression reads, directly or through the helpers it uses, outside the `skip` nodes. */
-function fieldsRead(expr: ts.Node, members: Members, skip?: Set<ts.Node>): string[] {
+export function fieldsRead(expr: ts.Node, members: Members, skip?: Set<ts.Node>): string[] {
   const out = new Set<string>();
   const visit = (node: ts.Node) => {
     if (skip?.has(node)) {

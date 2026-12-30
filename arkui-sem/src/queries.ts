@@ -2,6 +2,7 @@
 import { relative } from 'node:path';
 import type {
   Branch,
+  BuilderCall,
   BuilderFact,
   BuilderPass,
   BuildRead,
@@ -78,6 +79,20 @@ export function rowReads(
   resolver?: ClassResolver,
 ): RowRead[] {
   return valueReads(loop.row, [], { facts, component }, { kind: 'inline' }, resolver, new Set());
+}
+
+/** What a builder draws of the value a call passes as its `argument`-th argument; nothing when it can't be found. */
+export function argumentReads(
+  call: BuilderCall,
+  argument: number,
+  component: ComponentFact,
+  facts: FileFacts,
+  resolver?: ClassResolver,
+): RowRead[] {
+  const pass = { line: call.line, builder: call.builder, method: call.method, argument, path: [] };
+  const scope = { facts, component };
+  const uses = { reads: [], builders: [pass], children: [] };
+  return passTarget(pass, scope, resolver) ? valueReads(uses, [], scope, { kind: 'inline' }, resolver, new Set()) : [];
 }
 
 /** Where a value's uses sit: builder methods resolve in the component, builder functions in the file. */

@@ -371,6 +371,7 @@ const FIELD_SLICE: Record<CandidateKind, 'intent' | 'state' | null> = {
   'foreach-key-stale': null, // decided by the facts; a `new T(…)` makes a question without a judge call
   'foreach-index-key': null, // decided by the facts
   'lazyforeach-source-rebuilt': null, // decided by the facts
+  'builder-value-arg': null, // decided by the facts
   'unreleased-resource': null,
   'input-unbound': null, // decided by the facts
   'input-never-read': null, // decided by the facts

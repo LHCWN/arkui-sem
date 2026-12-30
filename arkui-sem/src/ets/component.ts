@@ -11,7 +11,8 @@ import type {
   WriteContext,
   WriteFact,
 } from '../facts.js';
-import { type BuilderNames, climb, continues } from './callbacks.js';
+import { type BuilderNames, climb, continues, defers, isHandler } from './callbacks.js';
+import { builderCalls } from './calls.js';
 import { type FoundInput, inputsIn, type Typing, typing } from './inputs.js';
 import { LIFECYCLE } from './lifecycle.js';
 import { builderFact, loopsIn, type Members } from './loops.js';
@@ -124,8 +125,10 @@ export function component(
     });
   }
   const external = externalMethods(scans);
-  const setup = setupMethods(scans, false);
-  const loading = setupMethods(scans, true);
+  const watchers = watchCallbacks(s);
+  const setup = methodsOnlyFrom('aboutToAppear', scans, watchers, false);
+  const loading = methodsOnlyFrom('aboutToAppear', scans, watchers, true);
+  const teardown = methodsOnlyFrom('aboutToDisappear', scans, watchers, true);
   for (const f of fields) {
     for (const w of f.writes) {
       w.external = external.has(w.method);
@@ -134,6 +137,9 @@ export function component(
       }
       if (w.context !== 'async-callback' && setup.has(w.method)) {
         w.beforeFirstRender = true;
+      }
+      if (teardown.has(w.method)) {
+        w.teardown = true;
       }
     }
   }
@@ -157,6 +163,12 @@ export function component(
       const name = memberName(m.name);
       return name === undefined ? [] : [builderFact(name, m, scan, builderNames)];
     }),
+    builderCalls: builderCalls(
+      methods.filter(rendersUi).map((m) => ({ name: m.name, body: m.body, arms: arms.get(m.name) ?? [] })),
+      scan,
+      builderNames,
+      members,
+    ),
     inputs: inputFacts(found, scans, scan, { fields: members.fields, methods: names }),
     ...(initializers.escapes || scans.some((walk) => walk.escapes) ? { thisEscapes: true as const } : {}),
   };
@@ -489,6 +501,7 @@ function recordAccesses(
     via: drawn && !rendersUi(m) ? (m.kind === 'getter' ? `this.${m.name}` : `this.${m.name}()`) : undefined,
     calls: [],
     tested: new Set(),
+    writes: new Map(),
     arms,
     loads,
     initCalls,
@@ -497,6 +510,14 @@ function recordAccesses(
     const field = fields.get(base.name.text);
     if (field) {
       access(base, field, context);
+    }
+  }
+  for (const written of context.writes.values()) {
+    for (const [write, name] of written) {
+      const others = [...new Set(written.values())].filter((other) => other !== name);
+      if (others.length) {
+        write.together = others;
+      }
     }
   }
   for (const { field, call } of context.calls) {
@@ -521,6 +542,8 @@ interface AccessContext {
   /** The method's calls of fields, and the fields it reads without calling or writing them. */
   calls: { field: FieldFact; call: CallbackCall }[];
   tested: Set<FieldFact>;
+  /** The method's writes with the field each writes, by the handler that runs them, or by the method. */
+  writes: Map<ts.Node, Map<WriteFact, string>>;
   /** The `if` arms of build() the method runs in (methodArms); undefined when not known. */
   arms: Branch[] | undefined;
   /** Writes outside callbacks or in promise continuations only (`.then`): run once if their method is. */
@@ -615,6 +638,9 @@ function access(base: ts.PropertyAccessExpression, field: FieldFact, ctx: Access
     disabledRules: ctx.scan.disabledAt(line),
   };
   field.writes.push(write);
+  const unit = where.functions.findLast((fn) => isHandler(fn, ctx.builders) && !defers(fn)) ?? ctx.method.body;
+  const written = ctx.writes.get(unit) ?? new Map<WriteFact, string>();
+  ctx.writes.set(unit, written.set(write, field.name));
   if (where.functions.every(continues)) {
     ctx.loads.add(write);
   }
@@ -770,22 +796,34 @@ function readsTime(e: ts.Node): boolean {
   return ts.forEachChild(e, (c) => readsTime(c) || undefined) ?? false;
 }
 
-/** The methods that run only before the first build(): aboutToAppear, and helpers whose every use is a call outside
- *  handlers in such a method, with no await before it in its scope. Code after an await may run after the first
- *  build(); an await in another callback (`setTimeout(async () => …)`) doesn't delay the call. afterAwait: also calls
- *  after an await, i.e. the methods that run once, from aboutToAppear. */
-function setupMethods(scans: MethodWalk[], afterAwait: boolean): Set<string> {
-  const first = scans.find((scan) => scan.method.name === 'aboutToAppear');
-  if (!first) {
+/** The methods the component's fields name in `@Watch('method')`. */
+function watchCallbacks(s: ts.StructDeclaration): Set<string> {
+  return new Set(
+    s.members
+      .flatMap((m) => (ts.canHaveDecorators(m) ? (ts.getDecorators(m) ?? []) : []))
+      .flatMap(({ expression }) => {
+        const [name] =
+          ts.isCallExpression(expression) && calleeName(expression) === 'Watch' ? expression.arguments : [];
+        return name && ts.isStringLiteralLike(name) ? [name.text] : [];
+      }),
+  );
+}
+
+/** The methods that run only from a lifecycle hook: the hook, and helpers whose every use is a call outside handlers in
+ *  such a method, with no await before it in its scope. For aboutToAppear these run before the first build(), and code
+ *  after an await may run after it; an await in another callback (`setTimeout(async () => …)`) doesn't delay the call.
+ *  watchers: the @Watch callbacks, which also run on a state change. afterAwait: also calls after an await. */
+function methodsOnlyFrom(hook: string, scans: MethodWalk[], watchers: Set<string>, afterAwait: boolean): Set<string> {
+  if (!scans.some((scan) => scan.method.name === hook)) {
     return new Set();
   }
-  const setup = new Set([first.method.name]);
+  const only = new Set([hook]);
   const onlyFrom = (name: string) =>
     scans.every((scan) =>
       scan.uses.every(
         (use) =>
           use.name !== name ||
-          (setup.has(scan.method.name) && (afterAwait || !scan.delayed.has(use)) && use.called && !use.inHandler),
+          (only.has(scan.method.name) && (afterAwait || !scan.delayed.has(use)) && use.called && !use.inHandler),
       ),
     );
   for (let changed = true; changed; ) {
@@ -793,17 +831,18 @@ function setupMethods(scans: MethodWalk[], afterAwait: boolean): Set<string> {
     for (const scan of scans) {
       const name = scan.method.name;
       if (
-        !setup.has(name) &&
+        !only.has(name) &&
+        !watchers.has(name) &&
         scan.method.kind === 'method' &&
         scans.some((other) => other.uses.some((use) => use.name === name)) &&
         onlyFrom(name)
       ) {
-        setup.add(name);
+        only.add(name);
         changed = true;
       }
     }
   }
-  return setup;
+  return only;
 }
 
 /**

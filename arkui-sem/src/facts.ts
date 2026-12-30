@@ -60,9 +60,13 @@ export interface WriteFact {
   branches?: Branch[];
   /** The write runs before the first build(): in aboutToAppear before any await, or in a helper only that calls. */
   beforeFirstRender?: true;
+  /** The write runs only as the component goes away: in aboutToDisappear, or in a helper only that calls. */
+  teardown?: true;
   /** The write assigns the same call as the field's initializer (`this.c = Store.getInstance()`): for a singleton or a
    *  shared lookup, the same object. */
   repeatsInitializer?: true;
+  /** Other fields the same handler, or the same method outside build() and @Builders, writes. */
+  together?: string[];
   /** The new objects the write puts where elements of the field were (absent when none). */
   rebuilt?: RebuiltElement[];
   disabledRules: string[];
@@ -193,6 +197,8 @@ export interface ComponentFact {
   loops: LoopFact[];
   /** The struct's @Builder and @LocalBuilder methods. */
   builders: BuilderFact[];
+  /** Builder calls drawn straight from build(), in source order (see builderCalls in src/ets/calls.ts). */
+  builderCalls: BuilderCall[];
   /** Text inputs in the methods that draw the UI, in source order. */
   inputs: InputFact[];
   /** The code uses `this` as a value (`save(this)`, `const { a } = this`, `this['a']`), so it may read any field without
@@ -366,6 +372,36 @@ export interface BuilderFact {
   params: { name?: string; uses: ValueUses }[];
   /** The components it creates outside handlers, by name. */
   creates: string[];
+}
+
+/** A builder call written as a statement, `this.B(this.n, 'x')`, outside loops, attributes and closures. */
+export interface BuilderCall {
+  line: number;
+  builder: string;
+  /** Called as `this.B(…)`: a builder method of the component; else a builder function or another imported function. */
+  method: boolean;
+  /** The builder method is used nowhere else in build() and the builders. */
+  onlyUse: boolean;
+  arguments: BuilderArgument[];
+  /** As for LoopFact. */
+  branches: Branch[];
+  /** The fields the conditions of those `if` statements read. */
+  testedFields: string[];
+  disabledRules: string[];
+}
+
+export interface BuilderArgument {
+  /** What a by-value argument is computed from; empty for one passed by reference (a sole object literal), a function,
+   *  and what `UIUtils.makeBinding(() => …)` reads. */
+  reads: ArgumentRead[];
+}
+
+export interface ArgumentRead {
+  field: string;
+  /** Below the field, up to a method call; absent when a method or getter reads it (`this.total()`). */
+  path?: PathSegment[];
+  /** The argument is the value itself (`this.item`, `this.item.tags`), not something computed from it. */
+  whole?: true;
 }
 
 /** A class, an interface or an object type alias (`type T = { … }`) declared in the file. */

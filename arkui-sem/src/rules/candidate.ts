@@ -1,5 +1,6 @@
 // What a rule reports before judging: a candidate, its kind and its fingerprint.
 import type {
+  BuilderCall,
   CallSite,
   ComponentFact,
   FieldFact,
@@ -21,6 +22,7 @@ export type Candidate =
   | ForEachKeyStaleCandidate
   | ForEachIndexKeyCandidate
   | LazySourceRebuiltCandidate
+  | BuilderValueArgCandidate
   | FieldCandidateBase<'R2', 'ownership-intent'> // passed-in field; candidates() does not emit it (callers build it)
   | EventUnwiredCandidate
   | ResourceCandidate
@@ -122,6 +124,18 @@ export interface LazySourceRebuiltCandidate extends CandidateBase<'R1', 'lazyfor
   /** The writes that reassign the holder after the first render, in source order. */
   reassigns: WriteFact[];
   /** Writes after the first render of the other state fields the source reads, which redraw it, in source order. */
+  changes: FieldWrite[];
+}
+
+/** R1: calls that pass state by value to a builder that draws it: the builder keeps the value of its first draw. One
+ *  per component and builder; `field` is the first one passed. */
+export interface BuilderValueArgCandidate extends FieldCandidateBase<'R1', 'builder-value-arg'> {
+  builder: string;
+  /** Called as `this.B(…)`. */
+  method: boolean;
+  /** The calls with a stale argument, in source order. */
+  calls: BuilderCall[];
+  /** The writes that change an argument after the first load. */
   changes: FieldWrite[];
 }
 

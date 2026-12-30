@@ -1,10 +1,9 @@
 // Candidates → judgments (cached) → findings/questions, and their text for agents.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, relative } from 'node:path';
+import { basename, dirname, relative } from 'node:path';
 import type { Questions } from '@typesafe-ai/sdk';
 import type {
-  CallSiteOptions,
   CallSites,
   ComponentFact,
   Declaration,
@@ -13,11 +12,12 @@ import type {
   InputFact,
   LoopFact,
   Project,
+  SearchOptions,
   WriteFact,
 } from './facts.js';
 import { buildSlice, Q_R1, Q_R2, Q_R3, type SystemOneBackend } from './judge.js';
 import { ProjectIndex } from './project.js';
-import { feedsRender, isReactive, nestedDepth, pathText, type RowRead, renderingReads } from './queries.js';
+import { feedsRender, isReactive, nestedDepth, pathText, type RowRead, renderingReads, writeText } from './queries.js';
 import {
   type Candidate,
   type CandidateKind,
@@ -25,6 +25,8 @@ import {
   candidates,
   hasUnsetCallbacks,
   omitsCallback,
+  storageLoopCandidate,
+  storageLoops,
   type Unwired,
   unwiredCallbacks,
   type V2Gap,
@@ -111,9 +113,9 @@ export interface EngineOptions {
   /** The checked files' facts and cross-file lookups; a fresh project index when absent. Long-lived callers pass one to
    *  keep its cache. */
   project?: Project;
-  /** Passed to the call-site lookup (see CallSiteOptions). */
+  /** Passed to the call-site and storage key lookups (see SearchOptions). */
   workspace?: string;
-  /** How long the check waits for call sites; candidates that need them are dropped when it runs out. */
+  /** How long the check waits for call sites and storage keys; candidates that need them are dropped when it runs out. */
   callSiteBudgetMs?: number;
   /** Called for each candidate the judge scored, from the cache or by a call; feeds the usage log. */
   onJudge?: (event: JudgeEvent) => void;
@@ -311,10 +313,23 @@ function describeKeyStale(candidate: CandidateOf<'foreach-key-stale'>): Descript
 function describeIndexKey(candidate: CandidateOf<'foreach-index-key'>): Description {
   const { loop } = candidate;
   const item = loop.itemParam ?? 'item';
-  const writes = [...new Set(candidate.shifts.map((shift) => writeAt(shift.field.name, shift.write)))];
+  const stored = unique((candidate.outside?.writes ?? []).map((write) => `this.${write.field.name}`));
+  const writes = candidate.outside
+    ? unique(
+        candidate.outside.writes.map(
+          (write) =>
+            `${stored.length > 1 ? `this.${write.field.name}: ` : ''}${write.text} in ${basename(write.file)} line ${write.line}`,
+        ),
+      )
+    : unique(candidate.shifts.map((shift) => writeAt(shift.field.name, shift.write)));
+  const shown = writes.slice(0, MAX_RELATED_SHOWN);
+  const more = writes.length > shown.length ? `; and ${writes.length - shown.length} more` : '';
+  const change = candidate.outside
+    ? `the source reads ${stored.join(' and ')} from AppStorage, which other code changes (${shown.join('; ')}${more})`
+    : `other items come to those positions (${writes.join('; ')})`;
   return {
     subject: `${candidate.component.name}.${candidate.field.name}`,
-    evidence: `ForEach keys its rows by position (${loop.key.text}, line ${loop.line}), but other items come to those positions (${writes.join('; ')}); ForEach keeps the existing row for an unchanged key, so rows at the same positions keep showing the old items`,
+    evidence: `ForEach keys its rows by position (${loop.key.text}, line ${loop.line}), but ${change}; ForEach keeps the existing row for an unchanged key, so rows at the same positions keep showing the old items`,
     fix: `key the rows by the item instead of its position, e.g. (${item}) => ${item}.id for objects with an id, or (${item}: string) => ${item} for unique strings; if values can repeat, (${item}, i) => \`\${i}-\${${item}}\` puts the content in the key. If elements are later replaced under the same id, put the properties the row shows in the key too.`,
   };
 }
@@ -346,15 +361,6 @@ function writeAt(field: string, write: WriteFact): string {
 /** The distinct lines of the writes, as related locations. */
 function writeLines(file: string, writes: WriteFact[]): Finding['related'] {
   return unique(writes.map((write) => write.line)).map((line) => ({ file, line }));
-}
-
-/** A write as the agent reads it: `this.items = …`, `this.items[…] = …`, `this.items.sort(…)`. */
-function writeText(field: string, write: WriteFact): string {
-  const path = write.path ?? [];
-  // A call's path ends in an empty index for the container it changes.
-  return write.call === undefined
-    ? `this.${field}${pathText(path)} = …`
-    : `this.${field}${pathText(path.slice(0, -1))}.${write.call}(…)`;
 }
 
 function rebuiltLines(candidate: CandidateOf<'foreach-key-stale'>): number[] {
@@ -493,11 +499,12 @@ const KINDS: { [K in CandidateKind]: KindSpec<CandidateOf<K>> } = {
     related: (c) => rebuiltLines(c).map((line) => ({ file: c.file, line })),
   },
   'foreach-index-key': {
-    path: { facts: (c) => (c.methodMovesOnly ? 'question' : 'finding') },
+    path: { facts: (c) => (c.methodMovesOnly || c.outside?.rebuildsRows === false ? 'question' : 'finding') },
     describe: describeIndexKey,
     ask: 'If the rows should follow the items',
     disableWhere: "above the ForEach call, or above the field's decorators for every R1 kind",
     related: (c) =>
+      c.outside?.writes.map(({ file, line }) => ({ file, line })) ??
       writeLines(
         c.file,
         c.shifts.map((shift) => shift.write),
@@ -581,12 +588,7 @@ function callbackOwners(files: FileFacts[], project: Project): Struct[] {
  * One unusable file anywhere leaves that pass incomplete for every struct, so a struct that would have a candidate
  * without it is then searched for alone.
  */
-function sitesOf(
-  o: Struct,
-  shared: boolean,
-  project: Project,
-  options: CallSiteOptions,
-): Promise<CallSites | undefined> {
+function sitesOf(o: Struct, shared: boolean, project: Project, options: SearchOptions): Promise<CallSites | undefined> {
   if (!shared) {
     return project.searchCallSites(o.decl, options);
   }
@@ -607,6 +609,29 @@ async function unwiredIn(files: FileFacts[], project: Project, opts: EngineOptio
     const { component, decl } = owners[i];
     return sites ? unwiredCallbacks(component, decl.facts, sites).map((c) => ({ facts: decl.facts, c })) : [];
   });
+}
+
+/** R1 foreach-index-key candidates for lists that show an AppStorage value other code changes. Every lookup starts before
+ *  the first await, as in unwiredIn. */
+async function storageFedIn(
+  found: { facts: FileFacts; candidates: Candidate[] }[],
+  project: Project,
+  opts: EngineOptions,
+): Promise<Checked[]> {
+  const options = { budgetMs: opts.callSiteBudgetMs, workspace: opts.workspace };
+  const loops = found.flatMap(({ facts, candidates }) => {
+    const reported = candidates.flatMap((c) =>
+      c.kind === 'foreach-index-key' || c.kind === 'foreach-key-stale' ? [c.loop] : [],
+    );
+    return storageLoops(facts, new Set(reported), project);
+  });
+  const checked = await Promise.all(
+    loops.map(async (loop) => {
+      const files = await Promise.all(loop.bound.map(({ key }) => project.searchStorageKey(key, loop.facts, options)));
+      return { facts: loop.facts, c: storageLoopCandidate(loop, files) };
+    }),
+  );
+  return checked.flatMap(({ facts, c }) => (c ? [{ facts, c }] : []));
 }
 
 /** A candidate with the facts of the file it is in. */
@@ -680,6 +705,20 @@ export async function checkFiles(
     },
   );
 
+  const storageFed = within(
+    storageFedIn(found, project, opts).catch((e: Error): Checked[] => {
+      errors.push(`storage keys: ${e.message}`);
+      return [];
+    }),
+    opts.callSiteBudgetMs,
+    () => {
+      errors.push(
+        `storage keys: not found within ${opts.callSiteBudgetMs} ms; lists of stored values were not checked`,
+      );
+      return [];
+    },
+  );
+
   const decide = async ({ facts, c }: Checked) => {
     const { path } = specOf(c.kind);
     if ('facts' in path) {
@@ -743,7 +782,7 @@ export async function checkFiles(
         await decide({ facts, c });
       }
     }
-    for (const checked of await unwired) {
+    for (const checked of [...(await storageFed), ...(await unwired)]) {
       await decide(checked);
     }
   } finally {

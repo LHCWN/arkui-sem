@@ -15,6 +15,7 @@ export type {
   Unwired,
   V2Gap,
 } from './candidate.js';
+export { type StorageLoop, storageLoopCandidate, storageLoops } from './R1.js';
 export { hasUnsetCallbacks, omitsCallback, unsetCallback, unwiredCallbacks } from './R2.js';
 
 /** Rule candidates in one file, component by component; with a resolver, declarations in other files count too. */

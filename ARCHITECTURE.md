@@ -43,7 +43,8 @@ arkui-sem/                               the linter (opencode plugin, package ar
   src/queries.ts       queries derived from the facts: paths, rendering reads, declared types, class hierarchies
   src/files.ts         .ets discovery under a path; the files an agent's edit touched
   src/rules/           one module per rule on one file's facts: R1.ts (undecorated-mutated-rendered, nested-write-unobserved,
-                       depth-aware, V2 gaps; foreach-key-stale, foreach-index-key, lazyforeach-source-rebuilt), R2.ts (event-unwired, given call sites by the engine), R3.ts (unreleased-resource),
+                       depth-aware, V2 gaps; foreach-key-stale, foreach-index-key (with the files that mention a storage key, given by the engine),
+                       lazyforeach-source-rebuilt), R2.ts (event-unwired, given call sites by the engine), R3.ts (unreleased-resource),
                        R4.ts (input-unbound, input-never-read: text inputs wired one way; selection-never-written);
                        candidate.ts (candidate, kinds, fingerprint), index.ts (candidates())
   src/ets/parse.ts     ArkTS parser: ohos-typescript with the SDK ets-loader options (bundled copy: src/ets/options.json,
@@ -58,6 +59,7 @@ arkui-sem/                               the linter (opencode plugin, package ar
   src/ets/rebuilt.ts   rebuilt elements on writes: the new objects a write puts where a field's elements were (map, a loop
                        that pushes, a copy written at an index, an index write, splice), with the properties each keeps
   src/ets/resources.ts R3 facts: listeners, subscriptions, timers and their release
+  src/ets/storage.ts   AppStorage keys: the one a @StorageLink/@StorageProp binds, and the calls that change a key
   src/ets/inputs.ts    input facts (TextInput/TextArea/Search: what the text option binds, the fields its onChange
                        stores the typed text in, whether it does anything else)
   src/ets/uses.ts      where a file instantiates components: parent, method, arguments and how each is written

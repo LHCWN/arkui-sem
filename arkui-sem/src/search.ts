@@ -33,7 +33,7 @@ export function listEtsFiles(dirs: string[], unreadable: string[]): string[] {
   return [...new Set(dirs.flatMap((dir) => etsFiles(dir, new Set(), unreadable)))];
 }
 
-function escaped(literal: string) {
+export function escaped(literal: string) {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 

@@ -135,6 +135,9 @@ describe('builder-value-arg stays silent', () => {
   test('state written only in the first load, only as the page goes away, or never', () => {
     silent(`      ${badge}`, `${BADGE}\n  async aboutToAppear() { this.count = await load() }`);
     silent(`      ${badge}`, `${BADGE}\n  aboutToDisappear() { this.count = 0 }`);
+    const reset = `${BADGE}\n  private reset() { this.count = 0 }\n  aboutToDisappear() { this.reset() }`;
+    silent(`      ${badge}`, reset);
+    fires(`      Button('reset').onClick(() => { this.reset() })\n      ${badge}`, reset);
     silent(`      ${badge}`);
   });
 

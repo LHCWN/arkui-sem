@@ -60,6 +60,8 @@ export interface WriteFact {
   branches?: Branch[];
   /** The write runs before the first build(): in aboutToAppear before any await, or in a helper only that calls. */
   beforeFirstRender?: true;
+  /** The write runs only as the component goes away: in aboutToDisappear, or in a helper only that calls. */
+  teardown?: true;
   /** The write assigns the same call as the field's initializer (`this.c = Store.getInstance()`): for a singleton or a
    *  shared lookup, the same object. */
   repeatsInitializer?: true;

@@ -640,7 +640,7 @@ function changesArgument(write: WriteFact, read: ArgumentRead): boolean {
 function landsWhileDrawn(write: WriteFact, call: BuilderCall): boolean {
   return (
     write.context !== 'render' &&
-    write.method !== 'aboutToDisappear' &&
+    !write.teardown &&
     afterFirstLoad(write) &&
     !write.disabledRules.includes('R1') &&
     !exclusiveArms(write.branches ?? [], call.branches) &&

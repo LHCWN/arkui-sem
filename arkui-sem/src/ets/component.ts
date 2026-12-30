@@ -124,8 +124,9 @@ export function component(
     });
   }
   const external = externalMethods(scans);
-  const setup = setupMethods(scans, false);
-  const loading = setupMethods(scans, true);
+  const setup = methodsOnlyFrom('aboutToAppear', scans, false);
+  const loading = methodsOnlyFrom('aboutToAppear', scans, true);
+  const teardown = methodsOnlyFrom('aboutToDisappear', scans, true);
   for (const f of fields) {
     for (const w of f.writes) {
       w.external = external.has(w.method);
@@ -134,6 +135,9 @@ export function component(
       }
       if (w.context !== 'async-callback' && setup.has(w.method)) {
         w.beforeFirstRender = true;
+      }
+      if (teardown.has(w.method)) {
+        w.teardown = true;
       }
     }
   }
@@ -788,22 +792,21 @@ function readsTime(e: ts.Node): boolean {
   return ts.forEachChild(e, (c) => readsTime(c) || undefined) ?? false;
 }
 
-/** The methods that run only before the first build(): aboutToAppear, and helpers whose every use is a call outside
- *  handlers in such a method, with no await before it in its scope. Code after an await may run after the first
- *  build(); an await in another callback (`setTimeout(async () => …)`) doesn't delay the call. afterAwait: also calls
- *  after an await, i.e. the methods that run once, from aboutToAppear. */
-function setupMethods(scans: MethodWalk[], afterAwait: boolean): Set<string> {
-  const first = scans.find((scan) => scan.method.name === 'aboutToAppear');
-  if (!first) {
+/** The methods that run only from a lifecycle hook: the hook, and helpers whose every use is a call outside handlers in
+ *  such a method, with no await before it in its scope. For aboutToAppear these run before the first build(), and code
+ *  after an await may run after it; an await in another callback (`setTimeout(async () => …)`) doesn't delay the call.
+ *  afterAwait: also calls after an await. */
+function methodsOnlyFrom(hook: string, scans: MethodWalk[], afterAwait: boolean): Set<string> {
+  if (!scans.some((scan) => scan.method.name === hook)) {
     return new Set();
   }
-  const setup = new Set([first.method.name]);
+  const only = new Set([hook]);
   const onlyFrom = (name: string) =>
     scans.every((scan) =>
       scan.uses.every(
         (use) =>
           use.name !== name ||
-          (setup.has(scan.method.name) && (afterAwait || !scan.delayed.has(use)) && use.called && !use.inHandler),
+          (only.has(scan.method.name) && (afterAwait || !scan.delayed.has(use)) && use.called && !use.inHandler),
       ),
     );
   for (let changed = true; changed; ) {
@@ -811,17 +814,17 @@ function setupMethods(scans: MethodWalk[], afterAwait: boolean): Set<string> {
     for (const scan of scans) {
       const name = scan.method.name;
       if (
-        !setup.has(name) &&
+        !only.has(name) &&
         scan.method.kind === 'method' &&
         scans.some((other) => other.uses.some((use) => use.name === name)) &&
         onlyFrom(name)
       ) {
-        setup.add(name);
+        only.add(name);
         changed = true;
       }
     }
   }
-  return setup;
+  return only;
 }
 
 /**
